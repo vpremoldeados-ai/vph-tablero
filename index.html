@@ -2224,7 +2224,7 @@
       <div class="tbl-wrap"><table id="caj-dh-debe"></table></div>
       <h3 style="margin:14px 0 6px;font-size:14px">🟢 Haber: lo que tiene que entrar</h3>
       <div class="tbl-wrap"><table id="caj-dh-haber"></table></div>
-      <p class="note">Con <b>📅</b> anotás cuándo y cuánto: en un pago, lo que pensás pagar (puede ser una parte); en un cobro, la fecha que confirmó el cliente. Es un plan: no registra plata. Cuando el pago o el cobro ocurre de verdad, cargalo con <b>Pagar</b> o <b>Cobrar</b> y el plan se descuenta solo. En un cheque en cartera o una acreditación, <b>Cobrar</b> pregunta el día y la cuenta y lo deja cobrado. Si un cliente va a pagar con un <b>cheque a plazo</b>, marcalo en 📅: la plata entra el día que vence y hasta entonces figura para endosar. <b>Seguro</b> = cheques en cartera, tarjetas por acreditar y cobros con fecha confirmada. <b>Estimado</b> = ventas según la entrega y el plazo, sin confirmar. Un cobro vencido sin fecha confirmada no se suma.</p>
+      <p class="note">Con <b>📅</b> anotás cuándo y cuánto: en un pago, lo que pensás pagar (puede ser una parte); en un cobro, la fecha que confirmó el cliente. Es un plan: no registra plata. Cuando el pago o el cobro ocurre de verdad, cargalo con <b>Pagar</b> o <b>Cobrar</b> y el plan se descuenta solo. En un cheque en cartera o una acreditación, <b>Cobrar</b> pregunta el día y la cuenta y lo deja cobrado. Si un cliente va a pagar con un <b>cheque a plazo</b>, marcalo en 📅: la plata entra el día que vence y hasta entonces figura para endosar. <b>Seguro</b> = cheques en cartera, tarjetas por acreditar y cobros con fecha confirmada. <b>Estimado</b> = ventas según la entrega y el plazo, sin confirmar; con <b>✕ Sin fecha</b> le sacás el estimado y deja de sumarse (con 📅 → «Quitar el plan» vuelve). Un cobro vencido sin fecha confirmada no se suma.</p>
     </section>
 
     <!-- ¿Alcanza en CADA cuenta? Un cheque propio se debita de una cuenta concreta: el total puede
@@ -11548,7 +11548,7 @@ function buildFilterTable(cfg){
 
     const chip=(t,c)=>'<span style="font-size:10.5px;font-weight:700;white-space:nowrap;color:'+c+'">'+t+'</span>';
     const btn=(a,k,t,tit)=>'<button class="cmp-rowbtn" data-dh-'+a+'="'+esc(k)+'" title="'+tit+'">'+t+'</button>';
-    const fechaDe=x=>x.cumplido ? chip('✓ parte hecha','var(--muted)') : x.fecha ? '<b>'+(x.fecha===hoyISO?'Hoy':fmtFecha(x.fecha))+'</b>' : chip(x.plan?'Más adelante':'Sin fecha','var(--muted)');
+    const fechaDe=(x,entra)=>x.cumplido ? chip('✓ parte hecha','var(--muted)') : x.fecha ? '<b>'+(x.fecha===hoyISO?'Hoy':fmtFecha(x.fecha))+'</b>' : chip(x.plan&&!entra?'Más adelante':'Sin fecha','var(--muted)');
     const nombre=x=>'<b>'+esc(x.quien)+'</b><div style="font-size:11px;color:var(--muted);white-space:normal">'+esc(x.det)+(x.nota?' · 📝 '+esc(x.nota):'')+'</div>';
 
     // DEBE: lo que cae en la ventana, y lo que se corrió o quedó con plan.
@@ -11576,9 +11576,10 @@ function buildFilterTable(cfg){
     haber.forEach(x=>{
       const est = x.cheque ? chip(x.atrasado?'⚠️ no llegó el cheque':'cheque a plazo'+(x.clase==='estimado'?' (sin confirmar)':''), x.atrasado?'var(--red)':'var(--blue)')
         : x.clase==='seguro' ? chip(x.tipo==='cheque'?'cheque en cartera':x.tipo==='plataforma'?'por acreditar':'✓ confirmado','var(--green)')
-        : x.clase==='estimado' ? chip(x.atrasado?'⚠️ no entró en la fecha':'estimado','var(--amber)')
+        // Un estimado se puede sacar de un toque (30/11): queda sin fecha y deja de sumarse. Se vuelve con 📅.
+        : x.clase==='estimado' ? chip(x.atrasado?'⚠️ no entró en la fecha':'estimado','var(--amber)')+(x.editable?'<br>'+btn('sinfecha',x.key,'✕ Sin fecha','Sacarle el estimado: queda sin fecha'):'')
         : x.clase==='vencido' ? chip('vencido: gestionar','var(--red)') : chip('sin fecha','var(--muted)');
-      h+='<tr><td data-label="Entra el" data-sortval="'+(x.fecha||'9999').replace(/-/g,'')+'">'+fechaDe(x)+(x.fecha&&x.fecha>hasta?'<br>'+chip('después de estos días','var(--muted)'):'')+
+      h+='<tr><td data-label="Entra el" data-sortval="'+(x.fecha||'9999').replace(/-/g,'')+'">'+fechaDe(x,true)+(x.fecha&&x.fecha>hasta?'<br>'+chip('después de estos días','var(--muted)'):'')+
           (x.cheque?'<br>'+chip('📄 te lo da el '+fmtFecha(x.cheque.entrega),'var(--blue)'):'')+'</td>'+
         '<td data-label="De quién" style="min-width:180px">'+nombre(x)+'</td>'+
         '<td class="num" data-label="Debe">'+money(x.saldo)+'</td>'+
@@ -11595,6 +11596,8 @@ function buildFilterTable(cfg){
     sec.querySelectorAll('[data-dh-plan]').forEach(b=>b.onclick=()=>abrirPlan(todos[b.dataset.dhPlan], !!esHaber[b.dataset.dhPlan]));
     sec.querySelectorAll('[data-dh-cheque]').forEach(b=>b.onclick=()=>abrirCobroCheque(b.dataset.dhCheque));
     sec.querySelectorAll('[data-dh-acred]').forEach(b=>b.onclick=()=>abrirAcreditacion(todos[b.dataset.dhAcred]));
+    sec.querySelectorAll('[data-dh-sinfecha]').forEach(b=>b.onclick=()=>{ const x=todos[b.dataset.dhSinfecha]; if(!x) return;
+      guardarPlan(x.key, {fecha:'', monto:0, seguro:false, chequeVto:'', nota:x.nota||'', saldoBase:Math.round(x.saldo*100)/100}); });
     sec.querySelectorAll('[data-dh-pagar]').forEach(b=>b.onclick=()=>{ if(window.__abrirPagoCompra) window.__abrirPagoCompra(b.dataset.dhPagar); });
     sec.querySelectorAll('[data-dh-cobrar]').forEach(b=>b.onclick=()=>{ const v=ventas.find(x=>x._uid===b.dataset.dhCobrar); if(v && window.__abrirCobroVenta) window.__abrirCobroVenta(v,''); });
   }
