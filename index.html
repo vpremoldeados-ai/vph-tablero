@@ -2210,6 +2210,23 @@
       <p class="note" id="caj-explica" style="margin-top:0"></p>
     </section>
 
+    <!-- 📒 DEBE Y HABER (30/11): qué entra y qué hay que pagar, con fechas confirmadas y pagos parciales. Prefijo caj-dh- -->
+    <section id="caj-dh-sec" style="display:none">
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:6px">
+        <h2 style="margin:0"><span class="dot" style="background:var(--green)"></span>📒 Debe y Haber: qué entra y qué hay que pagar</h2>
+        <div style="margin-left:auto" class="filter-bar" id="caj-dh-h"></div>
+      </div>
+      <div class="cmp-summary" id="caj-dh-res"></div>
+      <p class="note" id="caj-dh-msg" style="margin-top:6px"></p>
+      <h3 style="margin:14px 0 6px;font-size:14px">Día por día</h3>
+      <div class="tbl-wrap"><table id="caj-dh-dias"></table></div>
+      <h3 style="margin:14px 0 6px;font-size:14px">🔴 Debe: a quién pagarle y cuánto</h3>
+      <div class="tbl-wrap"><table id="caj-dh-debe"></table></div>
+      <h3 style="margin:14px 0 6px;font-size:14px">🟢 Haber: lo que tiene que entrar</h3>
+      <div class="tbl-wrap"><table id="caj-dh-haber"></table></div>
+      <p class="note">Con <b>📅</b> anotás cuándo y cuánto: en un pago, lo que pensás pagar (puede ser una parte); en un cobro, la fecha que confirmó el cliente. Es un plan: no registra plata. Cuando el pago o el cobro ocurre de verdad, cargalo con <b>Pagar</b> o <b>Cobrar</b> y el plan se descuenta solo. <b>Seguro</b> = cheques en cartera, tarjetas por acreditar y cobros con fecha confirmada. <b>Estimado</b> = ventas según la entrega y el plazo, sin confirmar. Un cobro vencido sin fecha confirmada no se suma.</p>
+    </section>
+
     <!-- ¿Alcanza en CADA cuenta? Un cheque propio se debita de una cuenta concreta: el total puede
          alcanzar y la cuenta de la chequera quedar en rojo igual. -->
     <section id="caj-sec-cuentas">
@@ -5021,6 +5038,12 @@ function buildFilterTable(cfg){
     const c=DB.compras.find(x=>x._uid===uid);
     if(!c){ alert('No encontré esa compra (¿se borró?).'); return; }
     openForm(c);
+  };
+  // 📒 Debe y Haber (Caja): abre el MISMO modal de pago de siempre, con la compra viva.
+  window.__abrirPagoCompra = function(uid){
+    const c=DB.compras.find(x=>x._uid===uid);
+    if(!c){ alert('No encontré esa compra (¿se borró?).'); return; }
+    openPago(c);
   };
   // Corrige SOLO datos de identificación (nunca ítems/importes/pagos). updateDoc de esos campos
   // puntuales, así no se pisa nada que otro usuario esté editando (mismo criterio que persistPagos).
@@ -11367,6 +11390,8 @@ function buildFilterTable(cfg){
         let f=pm+'-'+String(dia).padStart(2,'0'); if(visa) f=debito(f);
         if(f<hoy) return;   // ya pasó la fecha de este mes sin cargarse: no se inventa que sale hoy
         E.push({fecha:f, signo:-1, monto, tipo:'previsto',
+          key:'pr_'+(f+'_'+(ult.c.proveedor||'')+'_'+(q||ult.c.categoria||'')).replace(/[^A-Za-z0-9_-]+/g,'-'),
+          quien:ult.c.proveedor||'—', det:'Fijo de todos los meses, todavía sin cargar',
           concepto:'Previsto'+(visa?' (VISA)':'')+' · '+(ult.c.proveedor||'—')+' — como el de '+ult.per.slice(5,7)+'/'+ult.per.slice(2,4)+', todavía sin cargar'}); }); });
     return E; }
   function eventosProyeccion(){
@@ -11378,6 +11403,7 @@ function buildFilterTable(cfg){
       // Los propios viejos se cargaron antes de que existiera el campo, así que se asume la chequera.
       E.push({fecha:f, signo:sg, monto:num(c.monto), tipo:'cheque', propio,
         cuenta: c.cuenta || (propio?chequera():''), cuentaAsumida: propio && !c.cuenta,
+        key:'ch_'+c._uid, quien:c.entidad||'—', det:(propio?'Cheque propio':'Cheque en cartera')+(c.numero?' N° '+c.numero:''),
         concepto:(propio?'Cheque a pagar · ':'Cheque a cobrar · ')+(c.entidad||'—')}); });
     ventas.forEach(v=>{ if(v.tipoComprobante==='Nota de Crédito') return; const saldo=num(calcV(v).saldo);
       // La fecha sale de la condición de cobro de Ventas (entrega + plazo), no del campo `vencimiento`,
@@ -11385,8 +11411,10 @@ function buildFilterTable(cfg){
       // programada no se inventa una fecha: va aparte, como "sin fecha de cobro".
       if(saldo>0.5){ const fc=window.__fechaCobroVenta ? window.__fechaCobroVenta(v) : null;
         const f = fc ? fc.fecha : (String(v.vencimiento||'').slice(0,10)||hoyISO);
-        E.push(f ? {fecha:f, signo:1, monto:saldo, concepto:'Venta a cobrar · '+(v.cliente||'—')+(fc?' ('+fc.motivo+')':'')}
-                 : {fecha:SIN_FECHA, sinFecha:true, signo:1, monto:saldo, concepto:'Venta a cobrar · '+(v.cliente||'—')+' (sin fecha de entrega: programala en Producción)'}); }
+        const ref={key:'v_'+v._uid, ventaUid:v._uid, quien:v.cliente||'—',
+          det:(v.nroFactura?'Factura '+v.nroFactura:v.nroInterno?'Venta N° '+v.nroInterno:'Venta')+(v.fecha?' del '+String(v.fecha||'').slice(0,10).split('-').reverse().join('/'):'')+(fc&&fc.motivo?' · '+fc.motivo:'')};
+        E.push(f ? {...ref, fecha:f, signo:1, monto:saldo, concepto:'Venta a cobrar · '+(v.cliente||'—')+(fc?' ('+fc.motivo+')':'')}
+                 : {...ref, fecha:SIN_FECHA, sinFecha:true, signo:1, monto:saldo, concepto:'Venta a cobrar · '+(v.cliente||'—')+' (sin fecha de entrega: programala en Producción)'}); }
       // Plata de la plataforma todavía no acreditada. Va SEPARADA del saldo de la venta (que ya está
       // en cero: el cliente pagó), igual que un cheque en cartera. Lleva cuenta, así aparece en
       // "¿Alcanza en cada cuenta?" — es lo que va a entrar a Macro VPH ese día.
@@ -11394,15 +11422,18 @@ function buildFilterTable(cfg){
         const neto=netoPlat(c); if(neto<=0.5) return;
         E.push({fecha:String(c.fechaAcreditacion||c.fecha||'').slice(0,10)||hoyISO, signo:1, monto:neto,
           tipo:'plataforma', cuenta:c.cuenta||'',
+          key:'vi_'+v._uid+'_'+(c.id||c.fecha), quien:v.cliente||'—', det:'A acreditar de '+(c.medio||'plataforma'),
           concepto:'A acreditar '+(c.medio||'plataforma')+' · '+(v.cliente||'—')}); }); });
     compras.forEach(c=>{ const saldo=saldoCompra(c);
-      if(saldo>0.5){ const f=String(c.vencimiento||'').slice(0,10)||hoyISO; E.push({fecha:f, signo:-1, monto:saldo, concepto:'Compra a pagar · '+(c.proveedor||'—')}); }
+      if(saldo>0.5){ const f=String(c.vencimiento||'').slice(0,10)||hoyISO; E.push({fecha:f, signo:-1, monto:saldo, concepto:'Compra a pagar · '+(c.proveedor||'—'),
+        key:'c_'+c._uid, compraUid:c._uid, quien:c.proveedor||'—', det:(c.categoria||'Compra')+(c.nroFactura?' · Fact. '+c.nroFactura:'')+(c.vencimiento?' · vence '+String(c.vencimiento||'').slice(0,10).split('-').reverse().join('/'):'')}); }
       // Débitos de la TARJETA pendientes: la factura ya está saldada (no entra por el saldo de arriba),
       // pero la plata va a salir el día que el banco debite el resumen. Van SEPARADOS del saldo, igual
       // que un cheque emitido, y con cuenta → "¿Alcanza en cada cuenta?" avisa si ese día falta ahí.
       (c.pagos||[]).forEach(p=>{ if(!esTarjeta(p.medio) || !Array.isArray(p.debitos)) return;
         p.debitos.forEach(dd=>{ if(dd.debitado) return; const m=num(dd.monto); if(m<=0.5) return;
           E.push({fecha:String(dd.fecha||'').slice(0,10)||hoyISO, signo:-1, monto:m, tipo:'tarjeta',
+            key:'tj_'+(String(dd.fecha||'').slice(0,10)||hoyISO), quien:'Tarjeta VISA', det:'Débito del resumen',
             cuenta:dd.cuenta||p.cuenta||'', concepto:'Débito VISA · '+(c.proveedor||'—')}); }); }); });
     // Los costos fijos CARGADOS ya están en el bloque de compras de arriba: no se proyectan aparte (los
     // contaría DOS VECES). Lo que sí se suma son los PREVISTOS de los fijos recurrentes que todavía no se
@@ -11410,6 +11441,174 @@ function buildFilterTable(cfg){
     if(window.__catComprasFijas) previstosFijos(compras, hoyISO, window.__catComprasFijas(), c=>calcCompra(c), window.__esFeriado,
       q=>num(window.__param ? window.__param(q==='Q2'?'sueDiaPago2':'sueDiaPago1', 0) : 0)).forEach(e=>E.push(e));
     return E; }
+  // ---------- 📒 DEBE Y HABER (30/11, pedido de Marcelo) ----------
+  // "Me preocupa el flujo de los próximos 10 días: hay que pagar mucho y no sé de qué caja dispongo".
+  // Sale de los MISMOS eventos que la proyección; lo único que suma es el PLAN que anota la persona
+  // (vph_config/plan_caja): cuándo y cuánto pagar (puede ser una parte) y qué fecha confirmó un cliente.
+  // El plan NO registra plata. saldoBase = saldo del documento al planear: lo que se paga o cobra
+  // después se descuenta del plan, así no se cuenta dos veces.
+  const DH_EDITABLE=k=>/^(v_|c_|pr_)/.test(String(k||''));
+  function planDebeHaber(ev, disponible, plan, hoy, hasta){
+    const juntos={}, lista=[];
+    ev.forEach(e=>{ const k=e.key||('x_'+lista.length);
+      if(juntos[k]){ juntos[k].monto+=e.monto; return; }   // la tarjeta se debita en UNA línea por fecha
+      lista.push(juntos[k]={...e, key:k}); });
+    const debe=[], haber=[];
+    lista.forEach(e=>{
+      const p=DH_EDITABLE(e.key) ? (plan||{})[e.key] : null;
+      const it={key:e.key, quien:e.quien||e.concepto, det:e.det||'', saldo:e.monto, compraUid:e.compraUid, ventaUid:e.ventaUid,
+        tipo:e.tipo||'', editable:DH_EDITABLE(e.key), venc:e.sinFecha?'':e.fecha, plan:p||null, nota:p&&p.nota||''};
+      const entra=e.signo>0;
+      if(p){
+        const yaMovido=Math.max(0, num(p.saldoBase)-e.monto);
+        const pend=Math.max(0, Math.min(e.monto, num(p.monto)-yaMovido));
+        it.fecha=p.fecha||''; it.atrasado=!!(p.fecha && p.fecha<hoy && pend>0.5);
+        if(it.atrasado) it.fecha=hoy;
+        it.cuenta=it.fecha ? pend : 0;
+        // Una fecha confirmada por el cliente que ya pasó sin cobrarse deja de ser segura.
+        it.clase=!entra ? 'plan' : !it.fecha ? 'sinfecha' : (p.seguro===false || it.atrasado) ? 'estimado' : 'seguro';
+        if(pend<=0.5 && num(p.monto)>0.5){ it.cumplido=true; it.cuenta=0; }
+      } else if(entra){
+        const cierto=e.tipo==='cheque'||e.tipo==='plataforma';
+        it.clase=e.sinFecha ? 'sinfecha' : cierto ? 'seguro' : e.fecha<hoy ? 'vencido' : 'estimado';
+        it.fecha=(it.clase==='sinfecha'||it.clase==='vencido') ? '' : (e.fecha<hoy?hoy:e.fecha);
+        it.cuenta=it.fecha ? e.monto : 0;
+      } else {
+        it.clase=e.tipo==='previsto' ? 'previsto' : (e.tipo==='cheque'||e.tipo==='tarjeta') ? 'fijo' : 'compra';
+        it.atrasado=e.fecha<hoy; it.fecha=it.atrasado?hoy:e.fecha; it.cuenta=e.monto;
+      }
+      it.enVentana=!!(it.fecha && it.fecha<=hasta && it.cuenta>0.5);
+      (entra?haber:debe).push(it); });
+    const orden=(a,b)=>String(a.fecha||a.venc||'9999').localeCompare(String(b.fecha||b.venc||'9999')) || b.saldo-a.saldo;
+    debe.sort(orden); haber.sort(orden);
+    const suma=(l,f)=>l.filter(f).reduce((s,x)=>s+x.cuenta,0);
+    const entraSeg=suma(haber,x=>x.enVentana&&x.clase==='seguro'), entraEst=suma(haber,x=>x.enVentana&&x.clase!=='seguro');
+    const sale=suma(debe,x=>x.enVentana);
+    const fechas=Array.from(new Set(debe.concat(haber).filter(x=>x.enVentana).map(x=>x.fecha))).sort();
+    let sS=disponible, sE=disponible, minS=disponible, minSF=hoy;
+    const dias=fechas.map(f=>{
+      const seg=suma(haber,x=>x.enVentana&&x.fecha===f&&x.clase==='seguro'), est=suma(haber,x=>x.enVentana&&x.fecha===f&&x.clase!=='seguro');
+      const out=suma(debe,x=>x.enVentana&&x.fecha===f);
+      sS+=seg-out; sE+=seg+est-out;
+      if(sS<minS){ minS=sS; minSF=f; }
+      return {f, seg, est, out, saldoSeg:sS, saldoEst:sE}; });
+    return {debe, haber, dias, entraSeg, entraEst, sale, minS, minSF,
+      vencidoSinFecha:haber.filter(x=>x.clase==='vencido').reduce((s,x)=>s+x.saldo,0)}; }
+
+  let planCaja={}, dhDias=10;
+  function renderDebeHaber(ev, d){
+    const sec=$('caj-dh-sec'); if(!sec) return;
+    sec.style.display='';
+    const hasta=isoMas(dhDias), R=planDebeHaber(ev, d.total, planCaja, hoyISO, hasta);
+    $('caj-dh-h').innerHTML=[7,10,15,30].map(n=>'<button class="filter-btn'+(dhDias===n?' active':'')+'" data-dh="'+n+'">'+n+' días</button>').join('');
+    $('caj-dh-h').querySelectorAll('button').forEach(b=>b.onclick=()=>{ dhDias=+b.dataset.dh; render(); });
+    const finSeg=d.total+R.entraSeg-R.sale, finEst=finSeg+R.entraEst;
+    const col=n=>n<0?'var(--red)':'var(--green)';
+    const dh=n=>'<span style="white-space:nowrap;font-size:15px">'+money(n)+'</span>';
+    $('caj-dh-res').innerHTML=cell('Disponible hoy', dh(d.total), col(d.total))+
+      cell('Entra seguro', dh(R.entraSeg), 'var(--green)')+
+      cell('Entra estimado', dh(R.entraEst), 'var(--amber)')+
+      cell('Hay que pagar', dh(R.sale), 'var(--red)')+
+      cell('Queda solo con lo seguro', dh(finSeg), col(finSeg))+
+      cell('Queda si entra lo estimado', dh(finEst), col(finEst));
+    const viejo=Math.round((HOY-new Date(String(d.desde).slice(0,10)+'T00:00:00'))/86400000);
+    $('caj-dh-msg').innerHTML=
+      (viejo>3 ? '<b style="color:var(--amber)">⚠️ El saldo real se declaró hace '+viejo+' días</b> ('+fmtFecha(d.desde)+'): declaralo de nuevo con <b>💰 Declarar saldo real</b> para que «Disponible hoy» sea el de verdad. ' : '')+
+      (R.minS<0 ? '<b style="color:var(--red)">Solo con lo seguro faltan '+money(-R.minS)+'</b> (el '+fmtFecha(R.minSF)+' es el día más ajustado): corré pagos, pagá una parte o confirmá cobros.'
+                : '<b style="color:var(--green)">Con lo seguro alcanza para los pagos</b>; el momento más justo es el '+fmtFecha(R.minSF)+', con '+money(R.minS)+'.')+
+      (R.vencidoSinFecha>0.5 ? ' Hay <b>'+money(R.vencidoSinFecha)+'</b> en cobros vencidos sin fecha confirmada: no están sumados.' : '');
+
+    let h='<tr><th>Día</th><th class="num">Entra seguro</th><th class="num">Entra estimado</th><th class="num">Sale</th><th class="num">Saldo (seguro)</th><th class="num">Saldo (con estimado)</th></tr>';
+    if(!R.dias.length) h+='<tr><td colspan="6" style="text-align:center;color:var(--muted);padding:12px">Nada comprometido en estos días.</td></tr>';
+    R.dias.forEach(x=>{ h+='<tr><td data-label="Día"><b>'+(x.f===hoyISO?'Hoy':fmtFecha(x.f))+'</b></td>'+
+      '<td class="num" data-label="Entra seguro" style="color:var(--green)">'+(x.seg?money(x.seg):'')+'</td>'+
+      '<td class="num" data-label="Entra estimado" style="color:var(--amber)">'+(x.est?money(x.est):'')+'</td>'+
+      '<td class="num" data-label="Sale" style="color:var(--red)">'+(x.out?money(x.out):'')+'</td>'+
+      '<td class="num" data-label="Saldo (seguro)" style="font-weight:800;color:'+(x.saldoSeg<0?'var(--red)':'var(--text)')+'">'+money(x.saldoSeg)+'</td>'+
+      '<td class="num" data-label="Saldo (con estimado)" style="color:'+(x.saldoEst<0?'var(--red)':'var(--text)')+'">'+money(x.saldoEst)+'</td></tr>'; });
+    $('caj-dh-dias').innerHTML=h;
+
+    const chip=(t,c)=>'<span style="font-size:10.5px;font-weight:700;white-space:nowrap;color:'+c+'">'+t+'</span>';
+    const btn=(a,k,t,tit)=>'<button class="cmp-rowbtn" data-dh-'+a+'="'+esc(k)+'" title="'+tit+'">'+t+'</button>';
+    const fechaDe=x=>x.cumplido ? chip('✓ parte hecha','var(--muted)') : x.fecha ? '<b>'+(x.fecha===hoyISO?'Hoy':fmtFecha(x.fecha))+'</b>' : chip(x.plan?'Más adelante':'Sin fecha','var(--muted)');
+    const nombre=x=>'<b>'+esc(x.quien)+'</b><div style="font-size:11px;color:var(--muted);white-space:normal">'+esc(x.det)+(x.nota?' · 📝 '+esc(x.nota):'')+'</div>';
+
+    // DEBE: lo que cae en la ventana, y lo que se corrió o quedó con plan.
+    const debe=R.debe.filter(x=>x.enVentana || x.plan);
+    h='<tr><th>Pagar el</th><th>A quién</th><th class="num">Se le debe</th><th class="num">Pagar</th><th class="num">Queda debiendo</th><th></th></tr>';
+    if(!debe.length) h+='<tr><td colspan="6" style="text-align:center;color:var(--muted);padding:12px">No hay pagos en estos días.</td></tr>';
+    debe.forEach(x=>{
+      const paga=x.enVentana?x.cuenta:0;
+      const marca = x.clase==='plan' ? chip(x.atrasado?'⚠️ plan atrasado':'planificado', x.atrasado?'var(--red)':'var(--blue)')
+        : x.clase==='fijo' ? chip(x.tipo==='tarjeta'?'débito automático':'cheque: se debita','var(--muted)')
+        : x.atrasado ? chip('⚠️ vencido','var(--red)') : x.clase==='previsto' ? chip('previsto','var(--amber)') : '';
+      h+='<tr><td data-label="Pagar el" data-sortval="'+(x.fecha||'9999').replace(/-/g,'')+'">'+fechaDe(x)+'<br>'+marca+'</td>'+
+        '<td data-label="A quién" style="min-width:180px">'+nombre(x)+'</td>'+
+        '<td class="num" data-label="Se le debe">'+money(x.saldo)+'</td>'+
+        '<td class="num" data-label="Pagar" style="font-weight:800;color:var(--red)">'+(paga?money(paga):'—')+'</td>'+
+        '<td class="num" data-label="Queda debiendo">'+(x.saldo-paga>0.5?money(x.saldo-paga):'—')+'</td>'+
+        '<td class="cel-acciones">'+(x.editable?btn('plan',x.key,'📅 Programar','Cuándo y cuánto pagar'):'')+
+          (x.compraUid?btn('pagar',x.compraUid,'💵 Pagar','Registrar el pago hecho'):'')+'</td></tr>'; });
+    $('caj-dh-debe').innerHTML=h;
+
+    const orden={seguro:0, estimado:1, vencido:2, sinfecha:3};
+    const haber=R.haber.slice().sort((a,b)=>orden[a.clase]-orden[b.clase] || String(a.fecha||a.venc||'9999').localeCompare(String(b.fecha||b.venc||'9999')) || b.saldo-a.saldo);
+    h='<tr><th>Entra el</th><th>De quién</th><th class="num">Debe</th><th class="num">Se espera</th><th>Estado</th><th></th></tr>';
+    if(!haber.length) h+='<tr><td colspan="6" style="text-align:center;color:var(--muted);padding:12px">No hay cobros pendientes.</td></tr>';
+    haber.forEach(x=>{
+      const est = x.clase==='seguro' ? chip(x.tipo==='cheque'?'cheque en cartera':x.tipo==='plataforma'?'por acreditar':'✓ confirmado','var(--green)')
+        : x.clase==='estimado' ? chip(x.atrasado?'⚠️ no entró en la fecha':'estimado','var(--amber)')
+        : x.clase==='vencido' ? chip('vencido: gestionar','var(--red)') : chip('sin fecha','var(--muted)');
+      h+='<tr><td data-label="Entra el" data-sortval="'+(x.fecha||'9999').replace(/-/g,'')+'">'+fechaDe(x)+(x.fecha&&x.fecha>hasta?'<br>'+chip('después de estos días','var(--muted)'):'')+'</td>'+
+        '<td data-label="De quién" style="min-width:180px">'+nombre(x)+'</td>'+
+        '<td class="num" data-label="Debe">'+money(x.saldo)+'</td>'+
+        '<td class="num" data-label="Se espera" style="font-weight:800;color:var(--green)">'+(x.cuenta>0.5?money(x.cuenta):'—')+'</td>'+
+        '<td data-label="Estado">'+est+'</td>'+
+        '<td class="cel-acciones">'+(x.editable?btn('plan',x.key,'📅 Fecha','Fecha que confirmó el cliente'):'')+
+          (x.ventaUid&&x.editable?btn('cobrar',x.ventaUid,'✅ Cobrar','Registrar el cobro hecho'):'')+'</td></tr>'; });
+    $('caj-dh-haber').innerHTML=h;
+    if(window.__ordenable){ window.__ordenable('caj-dh-debe'); window.__ordenable('caj-dh-haber'); }
+
+    const todos={}; R.debe.concat(R.haber).forEach(x=>{ todos[x.key]=x; });
+    sec.querySelectorAll('[data-dh-plan]').forEach(b=>b.onclick=()=>abrirPlan(todos[b.dataset.dhPlan], b.dataset.dhPlan.slice(0,2)==='v_'));
+    sec.querySelectorAll('[data-dh-pagar]').forEach(b=>b.onclick=()=>{ if(window.__abrirPagoCompra) window.__abrirPagoCompra(b.dataset.dhPagar); });
+    sec.querySelectorAll('[data-dh-cobrar]').forEach(b=>b.onclick=()=>{ const v=ventas.find(x=>x._uid===b.dataset.dhCobrar); if(v && window.__abrirCobroVenta) window.__abrirCobroVenta(v,''); });
+  }
+  function guardarPlan(key, val){
+    planCaja={...planCaja, [key]:val};
+    if(window.__usaNube){ const c=fb(); if(c&&c.db) c.FS.setDoc(c.FS.doc(c.db,'vph_config','plan_caja'), {items:{[key]:val}}, {merge:true}).catch(e=>alert('No se guardó: '+e.message)); else alert('Iniciá sesión.'); }
+    render();
+  }
+  function abrirPlan(it, esCobro){
+    if(!it) return;
+    const p=it.plan;
+    $('caj-form-title').textContent=(esCobro?'Cobro de ':'Pago a ')+it.quien;
+    $('caj-form').innerHTML=
+      '<p class="note" style="margin-top:0">'+esc(it.det)+' · '+(esCobro?'debe':'se le debe')+' <b>'+money(it.saldo)+'</b>. Es el plan: no registra plata.</p>'+
+      '<div class="cmp-form-grid" style="grid-template-columns:1fr 1fr">'+
+        fld(esCobro?'Fecha en que entra':'Fecha de pago','','<input type="date" id="caj-dh-fecha" value="'+esc((p&&p.fecha&&p.fecha>=hoyISO)?p.fecha:(it.fecha||hoyISO))+'" min="'+hoyISO+'">')+
+        fld(esCobro?'Cuánto entra $':'Cuánto pagar $','','<input id="caj-dh-monto" inputmode="decimal" value="'+String(Math.round((p&&it.cuenta>0.5?it.cuenta:it.saldo)*100)/100).replace('.',',')+'">')+
+        fld('Nota','col2','<input id="caj-dh-nota" value="'+esc(it.nota)+'" placeholder="'+(esCobro?'Ej: transfiere el viernes':'Ej: acordado en dos partes')+'">')+
+      '</div>'+
+      (esCobro?'<label style="display:flex;gap:8px;align-items:center;margin:8px 0"><input type="checkbox" id="caj-dh-seguro"'+(p&&p.seguro===false?'':' checked')+'> El cliente confirmó la fecha (cuenta como seguro)</label>':'')+
+      '<div class="cmp-form-foot" style="flex-wrap:wrap">'+
+        '<button class="cmp-btn" id="caj-dh-cancel">Cancelar</button>'+
+        (p?'<button class="cmp-btn" id="caj-dh-quitar">Quitar el plan</button>':'')+
+        '<button class="cmp-btn" id="caj-dh-despues">'+(esCobro?'Todavía no tiene fecha':'No pagar por ahora')+'</button>'+
+        '<button class="cmp-btn cmp-btn-primary" id="caj-dh-ok">Guardar</button></div>';
+    const base=()=>({nota:$('caj-dh-nota').value.trim(), saldoBase:Math.round(it.saldo*100)/100, seguro:esCobro?!!$('caj-dh-seguro').checked:false});
+    $('caj-dh-cancel').onclick=cerrar;
+    if(p) $('caj-dh-quitar').onclick=()=>{ cerrar(); guardarPlan(it.key, null); };
+    $('caj-dh-despues').onclick=()=>{ const val={...base(), fecha:'', monto:0, seguro:false}; cerrar(); guardarPlan(it.key, val); };
+    $('caj-dh-ok').onclick=()=>{
+      const f=$('caj-dh-fecha').value, m=num($('caj-dh-monto').value);
+      if(!f || f<hoyISO){ alert('Poné una fecha de hoy en adelante.'); return; }
+      if(!(m>0)){ alert('Poné un importe mayor a 0.'); return; }
+      if(m>it.saldo+0.5){ alert('El importe es mayor que el saldo ('+money(it.saldo)+').'); return; }
+      const val={...base(), fecha:f, monto:Math.round(m*100)/100}; cerrar(); guardarPlan(it.key, val); };
+    $('caj-modal').classList.add('open');
+  }
+
   // Total de una compra (sin depender del módulo): neto + IVA + percepciones, con signo NC
   function calcCompra(c){ let neto=0,iva=0; const f=1-num(c.descGeneral)/100;
     (c.items||[]).forEach(it=>{ const b=num(it.cant)*num(it.precioUnit)*(1-num(it.descPct)/100); neto+=b; const al=(it.iva==='exento'||it.iva==='nogravado')?0:num(it.iva); iva+=b*al/100; });
@@ -11433,6 +11632,7 @@ function buildFilterTable(cfg){
       $('caj-proy-asof').textContent=''; $('caj-tabla-proy').innerHTML=''; $('caj-mov-asof').textContent=''; $('caj-tabla-mov').innerHTML='';
       $('caj-sec-cuentas').style.display='none';
       $('caj-sec-tarjeta').style.display='none';
+      if($('caj-dh-sec')) $('caj-dh-sec').style.display='none';
       return;
     }
     // Proyección
@@ -11442,6 +11642,7 @@ function buildFilterTable(cfg){
     const dias=filtro==='todos'?999999:num(filtro); const limite=isoMas(dias);
     const {filas, minSaldo, minFecha} = filasProyeccion(ev, d.total, filtro);
     pintarFlujoVD(ev, d.total);
+    renderDebeHaber(ev, d);
 
     const proyFinal = d.total+proyIn-proyOut-totPrev;
     // Plata de plataformas (VIUMI) que ya se cobró pero todavía no acreditó. Va en tarjeta propia
@@ -12416,10 +12617,12 @@ function buildFilterTable(cfg){
     unsub[col]=c.FS.onSnapshot(c.FS.collection(c.db,col), snap=>{ setter(snap.docs.map(d=>({...d.data(),_uid:d.id}))); render(); if(window.__finanzasRefresh) window.__finanzasRefresh(); }, err=>console.error('caja '+col+':',err)); }
   function startSync(){ if(window.__rol!=='admin') return;
     sub('vph_caja',a=>{ caja={saldos:a.filter(x=>x.tipo==='saldo'), movs:a.filter(x=>x.tipo==='mov')}; });
-    sub('vph_ventas',a=>ventas=a); sub('vph_compras',a=>compras=a); sub('vph_cheques',a=>cheques=a); }
+    sub('vph_ventas',a=>ventas=a); sub('vph_compras',a=>compras=a); sub('vph_cheques',a=>cheques=a); subPlan(); }
+  function subPlan(){ const c=fb(); if(!c||!c.db)return; if(unsub.plan)unsub.plan();
+    unsub.plan=c.FS.onSnapshot(c.FS.doc(c.db,'vph_config','plan_caja'), s=>{ planCaja=(s.exists()&&s.data().items)||{}; render(); }, err=>console.error('caja plan:',err)); }
   function stopSync(){ Object.keys(unsub).forEach(k=>{ if(unsub[k]){unsub[k]();unsub[k]=null;} }); }
   function boot(){ if(window.__usaNube){ window.__afterLogin=window.__afterLogin||[]; window.__afterLogout=window.__afterLogout||[];
-      window.__afterLogin.push(()=>startSync()); window.__afterLogout.push(()=>{ stopSync(); caja={saldos:[],movs:[]}; ventas=[];compras=[];cheques=[]; render(); });
+      window.__afterLogin.push(()=>startSync()); window.__afterLogout.push(()=>{ stopSync(); caja={saldos:[],movs:[]}; ventas=[];compras=[];cheques=[];planCaja={}; render(); });
       if(window.__fbctx&&window.__fbctx.auth&&window.__fbctx.auth.currentUser) startSync(); render();
     } else { render(); } }
 
