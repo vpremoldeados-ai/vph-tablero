@@ -2224,7 +2224,7 @@
       <div class="tbl-wrap"><table id="caj-dh-debe"></table></div>
       <h3 style="margin:14px 0 6px;font-size:14px">🟢 Haber: lo que tiene que entrar</h3>
       <div class="tbl-wrap"><table id="caj-dh-haber"></table></div>
-      <p class="note">Con <b>📅</b> anotás cuándo y cuánto: en un pago, lo que pensás pagar (puede ser una parte); en un cobro, la fecha que confirmó el cliente. Es un plan: no registra plata. Cuando el pago o el cobro ocurre de verdad, cargalo con <b>Pagar</b> o <b>Cobrar</b> y el plan se descuenta solo. <b>Seguro</b> = cheques en cartera, tarjetas por acreditar y cobros con fecha confirmada. <b>Estimado</b> = ventas según la entrega y el plazo, sin confirmar. Un cobro vencido sin fecha confirmada no se suma.</p>
+      <p class="note">Con <b>📅</b> anotás cuándo y cuánto: en un pago, lo que pensás pagar (puede ser una parte); en un cobro, la fecha que confirmó el cliente. Es un plan: no registra plata. Cuando el pago o el cobro ocurre de verdad, cargalo con <b>Pagar</b> o <b>Cobrar</b> y el plan se descuenta solo. En un cheque en cartera o una acreditación, <b>Cobrar</b> pregunta el día y la cuenta y lo deja cobrado. Si un cliente va a pagar con un <b>cheque a plazo</b>, marcalo en 📅: la plata entra el día que vence y hasta entonces figura para endosar. <b>Seguro</b> = cheques en cartera, tarjetas por acreditar y cobros con fecha confirmada. <b>Estimado</b> = ventas según la entrega y el plazo, sin confirmar. Un cobro vencido sin fecha confirmada no se suma.</p>
     </section>
 
     <!-- ¿Alcanza en CADA cuenta? Un cheque propio se debita de una cuenta concreta: el total puede
@@ -11403,7 +11403,7 @@ function buildFilterTable(cfg){
       // Los propios viejos se cargaron antes de que existiera el campo, así que se asume la chequera.
       E.push({fecha:f, signo:sg, monto:num(c.monto), tipo:'cheque', propio,
         cuenta: c.cuenta || (propio?chequera():''), cuentaAsumida: propio && !c.cuenta,
-        key:'ch_'+c._uid, quien:c.entidad||'—', det:(propio?'Cheque propio':'Cheque en cartera')+(c.numero?' N° '+c.numero:''),
+        key:'ch_'+c._uid, chUid:c._uid, enMano:!propio && c.estado==='cartera', quien:c.entidad||'—', det:(propio?'Cheque propio':'Cheque en cartera')+(c.numero?' N° '+c.numero:''),
         concepto:(propio?'Cheque a pagar · ':'Cheque a cobrar · ')+(c.entidad||'—')}); });
     ventas.forEach(v=>{ if(v.tipoComprobante==='Nota de Crédito') return; const saldo=num(calcV(v).saldo);
       // La fecha sale de la condición de cobro de Ventas (entrega + plazo), no del campo `vencimiento`,
@@ -11422,7 +11422,7 @@ function buildFilterTable(cfg){
         const neto=netoPlat(c); if(neto<=0.5) return;
         E.push({fecha:String(c.fechaAcreditacion||c.fecha||'').slice(0,10)||hoyISO, signo:1, monto:neto,
           tipo:'plataforma', cuenta:c.cuenta||'',
-          key:'vi_'+v._uid+'_'+(c.id||c.fecha), quien:v.cliente||'—', det:'A acreditar de '+(c.medio||'plataforma'),
+          key:'vi_'+v._uid+'_'+(c.id||c.fecha), viVenta:v._uid, viCobro:c.id||'', quien:v.cliente||'—', det:'A acreditar de '+(c.medio||'plataforma'),
           concepto:'A acreditar '+(c.medio||'plataforma')+' · '+(v.cliente||'—')}); }); });
     compras.forEach(c=>{ const saldo=saldoCompra(c);
       if(saldo>0.5){ const f=String(c.vencimiento||'').slice(0,10)||hoyISO; E.push({fecha:f, signo:-1, monto:saldo, concepto:'Compra a pagar · '+(c.proveedor||'—'),
@@ -11447,7 +11447,9 @@ function buildFilterTable(cfg){
   // (vph_config/plan_caja): cuándo y cuánto pagar (puede ser una parte) y qué fecha confirmó un cliente.
   // El plan NO registra plata. saldoBase = saldo del documento al planear: lo que se paga o cobra
   // después se descuenta del plan, así no se cuenta dos veces.
-  const DH_EDITABLE=k=>/^(v_|c_|pr_)/.test(String(k||''));
+  // Del lado de lo que ENTRA también llevan fecha los cheques en cartera y las acreditaciones de la
+  // plataforma (30/11, pedido de Marcelo). Un cheque PROPIO o un débito de tarjeta no se corren con un plan.
+  const DH_EDITABLE=(k,entra)=>/^(v_|c_|pr_)/.test(String(k||'')) || (!!entra && /^(ch_|vi_)/.test(String(k||'')));
   function planDebeHaber(ev, disponible, plan, hoy, hasta){
     const juntos={}, lista=[];
     ev.forEach(e=>{ const k=e.key||('x_'+lista.length);
@@ -11455,10 +11457,11 @@ function buildFilterTable(cfg){
       lista.push(juntos[k]={...e, key:k}); });
     const debe=[], haber=[];
     lista.forEach(e=>{
-      const p=DH_EDITABLE(e.key) ? (plan||{})[e.key] : null;
+      const entra=e.signo>0, editable=DH_EDITABLE(e.key, entra);
+      const p=editable ? (plan||{})[e.key] : null;
       const it={key:e.key, quien:e.quien||e.concepto, det:e.det||'', saldo:e.monto, compraUid:e.compraUid, ventaUid:e.ventaUid,
-        tipo:e.tipo||'', editable:DH_EDITABLE(e.key), venc:e.sinFecha?'':e.fecha, plan:p||null, nota:p&&p.nota||''};
-      const entra=e.signo>0;
+        chUid:e.chUid, viVenta:e.viVenta, viCobro:e.viCobro, cuentaDe:e.cuenta||'', enMano:!!e.enMano,
+        tipo:e.tipo||'', editable, venc:e.sinFecha?'':e.fecha, plan:p||null, nota:p&&p.nota||''};
       if(p){
         const yaMovido=Math.max(0, num(p.saldoBase)-e.monto);
         const pend=Math.max(0, Math.min(e.monto, num(p.monto)-yaMovido));
@@ -11468,6 +11471,12 @@ function buildFilterTable(cfg){
         // Una fecha confirmada por el cliente que ya pasó sin cobrarse deja de ser segura.
         it.clase=!entra ? 'plan' : !it.fecha ? 'sinfecha' : (p.seguro===false || it.atrasado) ? 'estimado' : 'seguro';
         if(pend<=0.5 && num(p.monto)>0.5){ it.cumplido=true; it.cuenta=0; }
+        // Paga con un cheque a plazo (30/11, pedido de Marcelo): en p.fecha llega el papel, que sirve para
+        // endosar, pero la plata recién se puede usar cuando vence. Por eso entra en la caja ese día.
+        if(entra && p.chequeVto && p.fecha && !it.cumplido){
+          it.cheque={entrega:p.fecha, vto:p.chequeVto};
+          it.fecha=p.chequeVto<hoy ? hoy : p.chequeVto;
+        }
       } else if(entra){
         const cierto=e.tipo==='cheque'||e.tipo==='plataforma';
         it.clase=e.sinFecha ? 'sinfecha' : cierto ? 'seguro' : e.fecha<hoy ? 'vencido' : 'estimado';
@@ -11492,7 +11501,10 @@ function buildFilterTable(cfg){
       sS+=seg-out; sE+=seg+est-out;
       if(sS<minS){ minS=sS; minSF=f; }
       return {f, seg, est, out, saldoSeg:sS, saldoEst:sE}; });
-    return {debe, haber, dias, entraSeg, entraEst, sale, minS, minSF,
+    // Lo que sirve para endosar a un proveedor: los cheques en la mano y los que todavía tienen que entregar.
+    const endosables=haber.filter(x=>x.enMano).map(x=>({quien:x.quien, monto:x.saldo, desde:''}))
+      .concat(haber.filter(x=>x.cheque && x.cuenta>0.5).map(x=>({quien:x.quien, monto:x.cuenta, desde:x.cheque.entrega})));
+    return {debe, haber, dias, entraSeg, entraEst, sale, minS, minSF, endosables,
       vencidoSinFecha:haber.filter(x=>x.clase==='vencido').reduce((s,x)=>s+x.saldo,0)}; }
 
   let planCaja={}, dhDias=10;
@@ -11517,6 +11529,12 @@ function buildFilterTable(cfg){
       (R.minS<0 ? '<b style="color:var(--red)">Solo con lo seguro faltan '+money(-R.minS)+'</b> (el '+fmtFecha(R.minSF)+' es el día más ajustado): corré pagos, pagá una parte o confirmá cobros.'
                 : '<b style="color:var(--green)">Con lo seguro alcanza para los pagos</b>; el momento más justo es el '+fmtFecha(R.minSF)+', con '+money(R.minS)+'.')+
       (R.vencidoSinFecha>0.5 ? ' Hay <b>'+money(R.vencidoSinFecha)+'</b> en cobros vencidos sin fecha confirmada: no están sumados.' : '');
+    if(R.endosables.length){
+      const enMano=R.endosables.filter(x=>!x.desde).reduce((s,x)=>s+x.monto,0);
+      $('caj-dh-msg').innerHTML+=' <b>Para endosar a proveedores</b> (no es plata en la cuenta): '+
+        [enMano>0.5 ? money(enMano)+' en cheques que ya tenés' : '']
+          .concat(R.endosables.filter(x=>x.desde).map(x=>money(x.monto)+' de '+esc(x.quien)+' desde el '+fmtFecha(x.desde))).filter(Boolean).join(' · ')+'.';
+    }
 
     let h='<tr><th>Día</th><th class="num">Entra seguro</th><th class="num">Entra estimado</th><th class="num">Sale</th><th class="num">Saldo (seguro)</th><th class="num">Saldo (con estimado)</th></tr>';
     if(!R.dias.length) h+='<tr><td colspan="6" style="text-align:center;color:var(--muted);padding:12px">Nada comprometido en estos días.</td></tr>';
@@ -11556,21 +11574,27 @@ function buildFilterTable(cfg){
     h='<tr><th>Entra el</th><th>De quién</th><th class="num">Debe</th><th class="num">Se espera</th><th>Estado</th><th></th></tr>';
     if(!haber.length) h+='<tr><td colspan="6" style="text-align:center;color:var(--muted);padding:12px">No hay cobros pendientes.</td></tr>';
     haber.forEach(x=>{
-      const est = x.clase==='seguro' ? chip(x.tipo==='cheque'?'cheque en cartera':x.tipo==='plataforma'?'por acreditar':'✓ confirmado','var(--green)')
+      const est = x.cheque ? chip(x.atrasado?'⚠️ no llegó el cheque':'cheque a plazo'+(x.clase==='estimado'?' (sin confirmar)':''), x.atrasado?'var(--red)':'var(--blue)')
+        : x.clase==='seguro' ? chip(x.tipo==='cheque'?'cheque en cartera':x.tipo==='plataforma'?'por acreditar':'✓ confirmado','var(--green)')
         : x.clase==='estimado' ? chip(x.atrasado?'⚠️ no entró en la fecha':'estimado','var(--amber)')
         : x.clase==='vencido' ? chip('vencido: gestionar','var(--red)') : chip('sin fecha','var(--muted)');
-      h+='<tr><td data-label="Entra el" data-sortval="'+(x.fecha||'9999').replace(/-/g,'')+'">'+fechaDe(x)+(x.fecha&&x.fecha>hasta?'<br>'+chip('después de estos días','var(--muted)'):'')+'</td>'+
+      h+='<tr><td data-label="Entra el" data-sortval="'+(x.fecha||'9999').replace(/-/g,'')+'">'+fechaDe(x)+(x.fecha&&x.fecha>hasta?'<br>'+chip('después de estos días','var(--muted)'):'')+
+          (x.cheque?'<br>'+chip('📄 te lo da el '+fmtFecha(x.cheque.entrega),'var(--blue)'):'')+'</td>'+
         '<td data-label="De quién" style="min-width:180px">'+nombre(x)+'</td>'+
         '<td class="num" data-label="Debe">'+money(x.saldo)+'</td>'+
         '<td class="num" data-label="Se espera" style="font-weight:800;color:var(--green)">'+(x.cuenta>0.5?money(x.cuenta):'—')+'</td>'+
         '<td data-label="Estado">'+est+'</td>'+
-        '<td class="cel-acciones">'+(x.editable?btn('plan',x.key,'📅 Fecha','Fecha que confirmó el cliente'):'')+
-          (x.ventaUid&&x.editable?btn('cobrar',x.ventaUid,'✅ Cobrar','Registrar el cobro hecho'):'')+'</td></tr>'; });
+        '<td class="cel-acciones">'+(x.editable?btn('plan',x.key,'📅 Fecha','Fecha en que entra'):'')+
+          (x.ventaUid&&x.editable?btn('cobrar',x.ventaUid,'✅ Cobrar','Registrar el cobro hecho'):'')+
+          (x.chUid?btn('cheque',x.chUid,'✅ Cobrar','Marcar el cheque como cobrado'):'')+
+          (x.viVenta?btn('acred',x.key,'✅ Cobrar','Marcar que la plataforma ya acreditó'):'')+'</td></tr>'; });
     $('caj-dh-haber').innerHTML=h;
     if(window.__ordenable){ window.__ordenable('caj-dh-debe'); window.__ordenable('caj-dh-haber'); }
 
-    const todos={}; R.debe.concat(R.haber).forEach(x=>{ todos[x.key]=x; });
-    sec.querySelectorAll('[data-dh-plan]').forEach(b=>b.onclick=()=>abrirPlan(todos[b.dataset.dhPlan], b.dataset.dhPlan.slice(0,2)==='v_'));
+    const todos={}, esHaber={}; R.debe.concat(R.haber).forEach(x=>{ todos[x.key]=x; }); R.haber.forEach(x=>{ esHaber[x.key]=true; });
+    sec.querySelectorAll('[data-dh-plan]').forEach(b=>b.onclick=()=>abrirPlan(todos[b.dataset.dhPlan], !!esHaber[b.dataset.dhPlan]));
+    sec.querySelectorAll('[data-dh-cheque]').forEach(b=>b.onclick=()=>abrirCobroCheque(b.dataset.dhCheque));
+    sec.querySelectorAll('[data-dh-acred]').forEach(b=>b.onclick=()=>abrirAcreditacion(todos[b.dataset.dhAcred]));
     sec.querySelectorAll('[data-dh-pagar]').forEach(b=>b.onclick=()=>{ if(window.__abrirPagoCompra) window.__abrirPagoCompra(b.dataset.dhPagar); });
     sec.querySelectorAll('[data-dh-cobrar]').forEach(b=>b.onclick=()=>{ const v=ventas.find(x=>x._uid===b.dataset.dhCobrar); if(v && window.__abrirCobroVenta) window.__abrirCobroVenta(v,''); });
   }
@@ -11582,31 +11606,107 @@ function buildFilterTable(cfg){
   function abrirPlan(it, esCobro){
     if(!it) return;
     const p=it.plan;
+    // Un cheque o una acreditación entran enteros: ahí no se pregunta el importe.
+    const entero=/^(ch_|vi_)/.test(String(it.key||''));
     $('caj-form-title').textContent=(esCobro?'Cobro de ':'Pago a ')+it.quien;
     $('caj-form').innerHTML=
-      '<p class="note" style="margin-top:0">'+esc(it.det)+' · '+(esCobro?'debe':'se le debe')+' <b>'+money(it.saldo)+'</b>. Es el plan: no registra plata.</p>'+
+      '<p class="note" style="margin-top:0">'+esc(it.det)+' · '+(entero?'son':esCobro?'debe':'se le debe')+' <b>'+money(it.saldo)+'</b>. Es el plan: no registra plata.</p>'+
       '<div class="cmp-form-grid" style="grid-template-columns:1fr 1fr">'+
-        fld(esCobro?'Fecha en que entra':'Fecha de pago','','<input type="date" id="caj-dh-fecha" value="'+esc((p&&p.fecha&&p.fecha>=hoyISO)?p.fecha:(it.fecha||hoyISO))+'" min="'+hoyISO+'">')+
-        fld(esCobro?'Cuánto entra $':'Cuánto pagar $','','<input id="caj-dh-monto" inputmode="decimal" value="'+String(Math.round((p&&it.cuenta>0.5?it.cuenta:it.saldo)*100)/100).replace('.',',')+'">')+
+        fld(esCobro?'Fecha en que entra':'Fecha de pago',entero?'col2':'','<input type="date" id="caj-dh-fecha" value="'+esc((p&&p.fecha&&p.fecha>=hoyISO)?p.fecha:(it.fecha||hoyISO))+'" min="'+hoyISO+'">')+
+        (entero?'':fld(esCobro?'Cuánto entra $':'Cuánto pagar $','','<input id="caj-dh-monto" inputmode="decimal" value="'+String(Math.round((p&&it.cuenta>0.5?it.cuenta:it.saldo)*100)/100).replace('.',',')+'">'))+
         fld('Nota','col2','<input id="caj-dh-nota" value="'+esc(it.nota)+'" placeholder="'+(esCobro?'Ej: transfiere el viernes':'Ej: acordado en dos partes')+'">')+
       '</div>'+
-      (esCobro?'<label style="display:flex;gap:8px;align-items:center;margin:8px 0"><input type="checkbox" id="caj-dh-seguro"'+(p&&p.seguro===false?'':' checked')+'> El cliente confirmó la fecha (cuenta como seguro)</label>':'')+
+      (esCobro?'<label style="display:flex;gap:8px;align-items:center;margin:8px 0"><input type="checkbox" id="caj-dh-seguro"'+(p&&p.seguro===false?'':' checked')+'> '+(entero?'Es seguro que entra ese día':'El cliente confirmó la fecha')+' (cuenta como seguro)</label>':'')+
+      (esCobro&&!entero?'<label style="display:flex;gap:8px;align-items:center;margin:8px 0"><input type="checkbox" id="caj-dh-ischq"'+(p&&p.chequeVto?' checked':'')+'> Paga con un cheque a plazo (la fecha de arriba es cuando te lo da)</label>'+
+        '<div id="caj-dh-chqbox" style="margin-bottom:8px'+(p&&p.chequeVto?'':';display:none')+'">'+
+          fld('El cheque vence el','','<input type="date" id="caj-dh-chqvto" value="'+esc((p&&p.chequeVto)||'')+'">')+
+          '<div class="note" style="margin:4px 0 0">La plata entra en la caja ese día. Mientras tanto aparece como cheque para endosar.</div></div>':'')+
       '<div class="cmp-form-foot" style="flex-wrap:wrap">'+
         '<button class="cmp-btn" id="caj-dh-cancel">Cancelar</button>'+
         (p?'<button class="cmp-btn" id="caj-dh-quitar">Quitar el plan</button>':'')+
         '<button class="cmp-btn" id="caj-dh-despues">'+(esCobro?'Todavía no tiene fecha':'No pagar por ahora')+'</button>'+
         '<button class="cmp-btn cmp-btn-primary" id="caj-dh-ok">Guardar</button></div>';
-    const base=()=>({nota:$('caj-dh-nota').value.trim(), saldoBase:Math.round(it.saldo*100)/100, seguro:esCobro?!!$('caj-dh-seguro').checked:false});
+    // chequeVto va SIEMPRE (vacío si no es cheque): el plan se guarda con merge y si no quedaría el anterior.
+    const base=()=>({nota:$('caj-dh-nota').value.trim(), saldoBase:Math.round(it.saldo*100)/100, seguro:esCobro?!!$('caj-dh-seguro').checked:false, chequeVto:''});
+    const conCheque=esCobro&&!entero;
+    if(conCheque){
+      const a30=f=>{ if(!f) return ''; const d=new Date(f+'T00:00:00'); d.setDate(d.getDate()+30);
+        return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); };
+      $('caj-dh-ischq').onchange=()=>{ const si=$('caj-dh-ischq').checked; $('caj-dh-chqbox').style.display=si?'':'none';
+        if(si && !$('caj-dh-chqvto').value) $('caj-dh-chqvto').value=a30($('caj-dh-fecha').value); };
+      // Si el vencimiento es el propuesto (30 días), acompaña a la fecha de entrega; uno tipeado no se pisa.
+      let previa=$('caj-dh-fecha').value;
+      $('caj-dh-fecha').onchange=()=>{ const f=$('caj-dh-fecha').value; if($('caj-dh-chqvto').value===a30(previa)) $('caj-dh-chqvto').value=a30(f); previa=f; };
+    }
     $('caj-dh-cancel').onclick=cerrar;
     if(p) $('caj-dh-quitar').onclick=()=>{ cerrar(); guardarPlan(it.key, null); };
     $('caj-dh-despues').onclick=()=>{ const val={...base(), fecha:'', monto:0, seguro:false}; cerrar(); guardarPlan(it.key, val); };
     $('caj-dh-ok').onclick=()=>{
-      const f=$('caj-dh-fecha').value, m=num($('caj-dh-monto').value);
+      const f=$('caj-dh-fecha').value, m=entero ? it.saldo : num($('caj-dh-monto').value);
       if(!f || f<hoyISO){ alert('Poné una fecha de hoy en adelante.'); return; }
       if(!(m>0)){ alert('Poné un importe mayor a 0.'); return; }
       if(m>it.saldo+0.5){ alert('El importe es mayor que el saldo ('+money(it.saldo)+').'); return; }
-      const val={...base(), fecha:f, monto:Math.round(m*100)/100}; cerrar(); guardarPlan(it.key, val); };
+      const val={...base(), fecha:f, monto:Math.round(m*100)/100};
+      if(conCheque && $('caj-dh-ischq').checked){
+        const vto=$('caj-dh-chqvto').value;
+        if(!vto || vto<f){ alert('Poné cuándo vence el cheque (el mismo día que te lo da o después).'); return; }
+        val.chequeVto=vto;
+      }
+      cerrar(); guardarPlan(it.key, val); };
     $('caj-modal').classList.add('open');
+  }
+  // ✅ Cobrar de un cheque en cartera o de una acreditación de plataforma: a diferencia del 📅, ESTO SÍ registra
+  // plata. Pide qué día entró (nunca a futuro: taparía movimientos) y en qué cuenta.
+  function formCobroDH(titulo, aviso, cuentaPrevia, onOk){
+    const cuentas=window.__cajaCuentas ? window.__cajaCuentas() : [];
+    if(cuentaPrevia && cuentas.indexOf(cuentaPrevia)<0) cuentas.push(cuentaPrevia);
+    $('caj-form-title').textContent=titulo;
+    $('caj-form').innerHTML=
+      '<p class="note" style="margin-top:0">'+aviso+'</p>'+
+      '<div class="cmp-form-grid" style="grid-template-columns:1fr 1fr">'+
+        fld('Día en que entró','','<input type="date" id="caj-dh-entro" value="'+hoyISO+'" max="'+hoyISO+'">')+
+        fld('En qué cuenta','','<select id="caj-dh-cuenta"><option value="">Elegí la cuenta…</option>'+cuentas.map(c=>'<option value="'+esc(c)+'"'+(c===cuentaPrevia?' selected':'')+'>'+esc(c)+'</option>').join('')+'</select>')+
+      '</div>'+
+      '<div class="cmp-form-foot"><button class="cmp-btn" id="caj-dh-cancel">Cancelar</button><button class="cmp-btn cmp-btn-primary" id="caj-dh-ok">✅ Ya entró la plata</button></div>';
+    $('caj-dh-cancel').onclick=cerrar;
+    $('caj-dh-ok').onclick=()=>{
+      const f=$('caj-dh-entro').value, cta=$('caj-dh-cuenta').value;
+      if(!f || f>hoyISO){ alert('Poné el día en que entró (hoy o antes).'); return; }
+      if(!cta){ alert('Elegí en qué cuenta entró.'); return; }
+      cerrar(); onOk(f, cta); };
+    $('caj-modal').classList.add('open');
+  }
+  function abrirCobroCheque(uid){
+    const ch=cheques.find(x=>x._uid===uid); if(!ch) return;
+    const vto=String(ch.fechaVencimiento||'').slice(0,10);
+    formCobroDH('Cobrar cheque de '+(ch.entidad||'—'),
+      'Cheque'+(ch.numero?' N° '+esc(ch.numero):'')+' por <b>'+money(num(ch.monto))+'</b>. Queda marcado como <b>Cobrado</b> en Cheques y suma a la cuenta.'+
+        (vto>hoyISO?' <b style="color:var(--red)">⚠️ Todavía no venció: es para el '+fmtFecha(vto)+'. Marcalo solo si la plata ya entró.</b>':''),
+      ch.cuenta||'',
+      (fecha, cuenta)=>{
+        const c=fb(); if(!c||!c.db){ alert('Iniciá sesión.'); return; }
+        c.FS.setDoc(c.FS.doc(c.db,'vph_cheques',uid), {estado:'cobrado', fechaMov:fecha, movTs:new Date().toISOString(), cuenta}, {merge:true}).catch(e=>alert('No se guardó: '+e.message));
+      });
+  }
+  function abrirAcreditacion(it){
+    if(!it) return;
+    if(!it.viCobro){ alert('Este cobro es viejo y no se puede marcar desde acá: abrí la venta en Ventas y tildá «acreditado».'); return; }
+    formCobroDH('Acreditación de '+it.quien,
+      esc(it.det)+': <b>'+money(it.saldo)+'</b> neto. Queda marcado como <b>acreditado</b> en la venta y suma a la cuenta.',
+      it.cuentaDe,
+      async (fecha, cuenta)=>{
+        const c=fb(); if(!c||!c.db){ alert('Iniciá sesión.'); return; }
+        const ref=c.FS.doc(c.db,'vph_ventas',it.viVenta);
+        try{
+          await c.FS.runTransaction(c.db, async tx=>{
+            const s=await tx.get(ref); if(!s.exists()) throw new Error('la venta ya no existe');
+            const cobros=(s.data().cobros||[]).map(k=>({...k})); const i=cobros.findIndex(k=>k.id===it.viCobro);
+            if(i<0) throw new Error('el cobro ya no está');
+            if(cobros[i].acreditado) return;
+            cobros[i].acreditado=true; cobros[i].fechaAcreditacion=fecha; cobros[i].cuenta=cuenta;
+            tx.update(ref, {cobros}); });
+        }catch(e){ alert('No se guardó: '+e.message); }
+      });
   }
 
   // Total de una compra (sin depender del módulo): neto + IVA + percepciones, con signo NC
