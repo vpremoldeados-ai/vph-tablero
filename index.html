@@ -8349,7 +8349,9 @@ function buildFilterTable(cfg){
     const cu=String(v.cuit||'').replace(/\D/g,'');
     const cli=(cu&&cs.find(c=>String(c.cuit||'').replace(/\D/g,'')===cu))||cs.find(c=>(c.nombre||'').trim().toUpperCase()===(v.cliente||'').trim().toUpperCase())||{};
     // Manda la dirección de ENTREGA cargada en la venta; si no hay, la de la ficha del cliente.
-    const dom=String(v.domicilioEntrega||'').trim() || [cli.direccion, cli.localidad].filter(Boolean).join(' - ');
+    // La dirección cargada en Programar entregas (el pedido) también vale: se carga a veces ahí y no en la venta.
+    const peDir=((window.__pedidosDeVenta&&window.__pedidosDeVenta(v._uid))||[]).map(p=>[p.direccion,p.ciudad].filter(Boolean).join(' - ')).find(Boolean)||'';
+    const dom=String(v.domicilioEntrega||'').trim() || peDir || [cli.direccion, cli.localidad].filter(Boolean).join(' - ');
     const items=(v.items||[]).filter(it=>it&&(it.desc||it.codigo)).map(it=>({codigo:it.codigo||'', desc:it.desc||'', cant:num(it.cant)}));
     // ⚠️ La fecha del remito es la de la ENTREGA, no la de la venta (pueden ser días distintos): se
     // propone HOY y se confirma en el formulario de datos de entrega. Lo mismo el transporte, que la
@@ -9575,7 +9577,9 @@ function buildFilterTable(cfg){
     const cs=(window.__catalogoClientes?window.__catalogoClientes():[]);
     const cu=String(v.cuit||'').replace(/\D/g,'');
     const cli=(cu&&cs.find(c=>String(c.cuit||'').replace(/\D/g,'')===cu))||cs.find(c=>(c.nombre||'').trim().toUpperCase()===(v.cliente||'').trim().toUpperCase())||{};
-    const dom=String(v.domicilioEntrega||'').trim() || [cli.direccion, cli.localidad].filter(Boolean).join(' - ');
+    // La dirección cargada en Programar entregas (el pedido) también vale: se carga a veces ahí y no en la venta.
+    const peDir=((window.__pedidosDeVenta&&window.__pedidosDeVenta(v._uid))||[]).map(p=>[p.direccion,p.ciudad].filter(Boolean).join(' - ')).find(Boolean)||'';
+    const dom=String(v.domicilioEntrega||'').trim() || peDir || [cli.direccion, cli.localidad].filter(Boolean).join(' - ');
     const tel = cli.telefono || (window.__telefonoLead?window.__telefonoLead(v.cliente):'') || '';
     return { direccion: dom||'', telefono: tel||'' };
   }
@@ -26108,6 +26112,9 @@ function buildFilterTable(cfg){
     if(!v || !v._uid || !window.__pedidosDeVenta) return 'sin-pedido';
     const peds=window.__pedidosDeVenta(v._uid);
     if(!peds || !peds.length) return 'sin-pedido';
+    // La dirección de entrega cargada en la venta DESPUÉS de pasarla a producción no llegaba al pedido (ni al remito de Gustavo): se copia si el pedido no tiene una propia.
+    const domV=String(v.domicilioEntrega||'').trim();
+    if(domV){ peds.forEach(p=>{ if(p.estado==='entregado' || dirPed(p).trim()) return; p.direccion=domV; p.ciudad=''; const c0=fb(); if(c0&&c0.db) c0.FS.setDoc(c0.FS.doc(c0.db,'vph_pedidos',p._uid),{direccion:domV,ciudad:''},{merge:true}).catch(e=>console.error('dirección al pedido:',e)); }); }
     const ventaItems=itemsPedidoDeVenta(v);
     const cli=v.cliente||'—';
     if(peds.length>1){
