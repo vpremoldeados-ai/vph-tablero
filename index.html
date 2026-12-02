@@ -18661,6 +18661,60 @@ function buildFilterTable(cfg){
     if(window.__ordenable) window.__ordenable(tabla);
     topesColResizeInit(tabla);
   }
+  // ============ GUARDADO POR FILA (02/12, pedido de Marcelo): Corralones, Mayoristas y Base Nivel ============
+  // Cada una de esas listas es UN documento (campo `filas`) y antes cada cambio lo escribía ENTERO desde la copia de la
+  // pestaña: un clic en una pestaña atrasada borraba lo anotado un instante antes. Ahora cada cambio se aplica, en una
+  // transacción, solo a SU fila sobre lo que está guardado en ese momento. Van en cola para que salgan en orden.
+  // `L` describe la lista: {titulo, col, doc, claves, prefijo, resync()}.
+  let filaCola=Promise.resolve();
+  function filaNuevoId(prefijo){ return prefijo+'_'+Date.now().toString(36)+Math.random().toString(36).slice(2,8); }
+  // La misma fila dentro de la lista guardada: por su id; las que todavía no lo tienen, por sus tres datos de identidad
+  // (alcanza con dos si desde otra pestaña cambiaron el tercero y no hay otra fila parecida).
+  function filaUbicar(filas, r, claves){
+    if(r.id){ const i=filas.findIndex(x=>x.id===r.id); if(i>=0) return i; }
+    const iguales=x=>claves.filter(k=>String(x[k]||'')===String(r[k]||'')).length;
+    const libres=filas.map((x,i)=>({x,i})).filter(({x})=>!x.id || !r.id);
+    const exactas=libres.filter(({x})=>iguales(x)===claves.length);
+    if(exactas.length) return (exactas.find(({x})=>x.notas===r.notas && x.estado===r.estado)||exactas[0]).i;
+    const casi=libres.filter(({x})=>iguales(x)===claves.length-1 && ['nombre','telefono'].some(k=>x[k] && x[k]===r[k]));
+    return casi.length===1 ? casi[0].i : -1;
+  }
+  // `cambio(filas)` devuelve la lista nueva, o null si no hay nada que escribir (entonces se vuelve a leer y, si hay
+  // `aviso`, se muestra).
+  function filasEscribir(L, cambio, aviso){
+    const c=fb(); if(!c||!c.db){ alert('Iniciá sesión.'); return; }
+    const ref=c.FS.doc(c.db,L.col,L.doc);
+    filaCola=filaCola.then(()=>c.FS.runTransaction(c.db, async tx=>{
+      const snap=await tx.get(ref), d=snap.exists()?snap.data():null;
+      const nuevas=cambio(((d&&Array.isArray(d.filas))?d.filas:[]).slice());
+      if(!nuevas) return false;
+      // El JSON de ida y vuelta saca los campos `undefined`, que Firestore rechaza.
+      tx.set(ref,{filas:JSON.parse(JSON.stringify(nuevas.map(x=>x.id?x:{...x, id:filaNuevoId(L.prefijo)})))},{merge:true});
+      return true;
+    })).then(escrito=>{ if(!escrito){ if(aviso) alert(aviso); L.resync(); } })
+      .catch(e=>{ alert('No se guardó el cambio en '+L.titulo+': '+e.message+'\n\nRevisá la conexión y repetilo.'); L.resync(); });
+  }
+  // `fn` corre dos veces: sobre la copia en pantalla (para que responda ya) y sobre la fila guardada. Sin efectos propios.
+  function filaCambiar(L, vieja, fn){
+    filasEscribir(L, filas=>{ const i=filaUbicar(filas, vieja, L.claves); if(i<0) return null; filas[i]=fn({...filas[i]}); return filas; },
+      'La fila de "'+(vieja.nombre||vieja.localidad||'sin nombre')+'" cambió desde otra pestaña y este cambio no se guardó. Fijate cómo quedó y repetilo.');
+  }
+  function filaQuitar(L, vieja){
+    filasEscribir(L, filas=>{ const i=filaUbicar(filas, vieja, L.claves); if(i<0) return null; filas.splice(i,1); return filas; });
+  }
+  // Suma filas nuevas sin tocar las demás; `yaEsta(guardadas, nueva)` evita cargar dos veces la misma.
+  function filasSumar(L, nuevas, alFinal, yaEsta){
+    const esta=yaEsta||((filas,n)=>filas.some(x=>x.id===n.id));
+    filasEscribir(L, filas=>{ const faltan=nuevas.filter(n=>!esta(filas,n)); if(!faltan.length) return null; return alFinal ? filas.concat(faltan) : faltan.concat(filas); });
+  }
+  // Lo que la pantalla recuerda por posición (`sel[campo]`, con la fila en `sel.fila`) sigue a SU fila si la lista
+  // cambia. false = esa fila ya no está. Sin fila anotada no se toca.
+  function filaSeguir(filas, sel, campo, claves){
+    if(!sel || !sel.fila) return true;
+    const i=filaUbicar(filas, sel.fila, claves); if(i<0) return false;
+    sel[campo]=i; sel.fila=filas[i]; return true;
+  }
+  // ============ fin del guardado por fila ============
   // ---------- MAYORISTAS (18/09, pedido de Sofía) ----------
   // Lo mismo que la lista de Topes pero para los REVENDEDORES que ya compran: mandarles el listado
   // de precios del mes por WhatsApp y consultarles si necesitan reponer stock. Los 4 tipos son las
@@ -18882,18 +18936,33 @@ function buildFilterTable(cfg){
     if(window.__usaNube){ const c=fb(); if(c&&c.db) c.FS.setDoc(c.FS.doc(c.db,MAY_COL,MAY_DOC),{aviso:MAYAVISO},{merge:true}).catch(e=>alert('Error al guardar el aviso: '+e.message)); else alert('Iniciá sesión.'); }
     else { try{ localStorage.setItem(MAY_AVISO_KEY, JSON.stringify(MAYAVISO)); }catch(e){} }
   }
-  function maySave(list){ MAYW=list.slice();
-    if(window.__usaNube){ const c=fb(); if(c&&c.db) c.FS.setDoc(c.FS.doc(c.db,MAY_COL,MAY_DOC),{filas:MAYW},{merge:true}).catch(e=>alert('Error al guardar: '+e.message)); else alert('Iniciá sesión.'); }
-    else maySaveLocal();
+  // Cada cambio guarda solo su fila (ver GUARDADO POR FILA). `lista` y `aviso` ya se guardaban cada uno en su campo.
+  const MAY_FILAS={titulo:'Mayoristas', col:MAY_COL, doc:MAY_DOC, claves:['nombre','telefono','contacto'], prefijo:'may', resync:()=>maySubscribe()};
+  // El «¿Salió?» abierto y el cotizador siguen a SU cliente aunque la lista cambie desde otra pestaña.
+  function mayReubicar(){
+    if(!filaSeguir(MAYW, mayConfirm, 'mi', MAY_FILAS.claves)) mayConfirm=null;
+    if(!filaSeguir(MAYW, COT, 'mi', MAY_FILAS.claves)){ COT.mi=-1; COT.fila=null; }
+  }
+  function maySumar(filas, yaEsta){
+    const nuevas=filas.map(f=>({...f, id:filaNuevoId('may')})); MAYW=MAYW.concat(nuevas); mayReubicar();
+    if(window.__usaNube) filasSumar(MAY_FILAS, nuevas, true, yaEsta); else maySaveLocal();
+  }
+  function mayBorrar(mi){
+    const vieja=MAYW[mi]; if(!vieja) return; MAYW=MAYW.filter((x,j)=>j!==mi); mayReubicar();
+    if(window.__usaNube) filaQuitar(MAY_FILAS, vieja); else maySaveLocal();
   }
   function mayBtnLabel(){ const per=mayListaClave(); const env=MAYW.filter(r=>r.listaPeriodo===per).length;
     return '🧱 Mayoristas'+(MAYW.length?(' ('+env+'/'+MAYW.length+')'):''); }
   function maySubscribe(){ if(!window.__usaNube){ MAYW=mayLoadLocal(); MAYAVISO=mayAvisoLoadLocal(); MAYLISTA=mayListaLoadLocal(); return; } const c=fb(); if(!c||!c.db) return; if(mayUnsub)mayUnsub();
-    mayUnsub=c.FS.onSnapshot(c.FS.doc(c.db,MAY_COL,MAY_DOC), snap=>{ const d=snap.exists()?snap.data():null; MAYW=(d&&Array.isArray(d.filas))?d.filas:[]; MAYAVISO=(d&&d.aviso&&typeof d.aviso==='object')?d.aviso:{}; MAYLISTA=(d&&d.lista&&typeof d.lista==='object')?d.lista:{};
+    mayUnsub=c.FS.onSnapshot(c.FS.doc(c.db,MAY_COL,MAY_DOC), snap=>{ const d=snap.exists()?snap.data():null; MAYW=(d&&Array.isArray(d.filas))?d.filas:[]; MAYAVISO=(d&&d.aviso&&typeof d.aviso==='object')?d.aviso:{}; MAYLISTA=(d&&d.lista&&typeof d.lista==='object')?d.lista:{}; mayReubicar();
       const btn=$('crm-may-abrir'); if(btn) btn.textContent=mayBtnLabel();
       const panel=$('crm-may-panel'); if(panel && panel.style.display!=='none') drawMayoristas(); }, err=>console.error('mayoristas:',err)); }
   // Cambia UNA fila por su índice en MAYW (las vistas siempre guardan data-mi = índice maestro).
-  function mayUpd(mi, fn){ const l=MAYW.slice(); if(!l[mi]) return; l[mi]=fn({...l[mi]}); maySave(l); }
+  function mayUpd(mi, fn){
+    const vieja=MAYW[mi]; if(!vieja) return;
+    const l=MAYW.slice(); l[mi]=fn({...vieja}); MAYW=l; mayReubicar();
+    if(window.__usaNube) filaCambiar(MAY_FILAS, vieja, fn); else maySaveLocal();
+  }
   // El ✓ de "lo mandé" recién sella al confirmarlo — lección de Topes (11/09): marcar al ABRIR el
   // chat dejaba como enviados mensajes que nunca salieron (número sin WhatsApp, PDF sin adjuntar).
   function mayConfirmar(ok){
@@ -18933,7 +19002,7 @@ function buildFilterTable(cfg){
       snap.forEach(d=>{ const v=d.data(); if(/mayorista/i.test(String(v.listaPrecios||''))) sumar(v.cliente, v.listaPrecios, ''); });
     }catch(e){ alert('No pude leer las ventas: '+e.message); } } }
     if(!nuevos.length){ alert('No apareció ningún mayorista nuevo: los de las fichas y las ventas ya están todos en la lista.'); return; }
-    maySave(MAYW.concat(nuevos)); drawMayoristas();
+    maySumar(nuevos, (filas,n)=>filas.some(x=>x.id===n.id || norm(x.nombre)===norm(n.nombre))); drawMayoristas();
     alert('Se sumaron '+nuevos.length+' mayoristas.\n\nRevisá el TIPO DE LISTA de cada uno (el Interior no se puede deducir solo — salvo DELTA POLO quedaron en CBA) y completá los teléfonos que falten.');
   }
   // ---------- La lista viaja SOLA con el mensaje (02/10) ----------
@@ -19001,7 +19070,7 @@ function buildFilterTable(cfg){
     // cada 📲 REUSA la misma pestaña de WhatsApp Web (abrir una segunda le corta la sesión a la primera).
     const ch = mayChatUrl(lk, mayTexto(r, accion, seg));
     window.open(ch.url, ch.web ? 'vph_wa_web' : '_blank');
-    mayConfirm={mi, accion}; drawMayoristas();
+    mayConfirm={mi, accion, fila:r}; drawMayoristas();
     return true;
   }
   function maySiguiente(){
@@ -19151,7 +19220,7 @@ function buildFilterTable(cfg){
     tabla.innerHTML=html+'</tbody>';
     // Cableado por querySelectorAll sobre elementos (§ patrón de viajes: testeable con stubs).
     cont.querySelectorAll('[data-may-importar]').forEach(b=>b.onclick=()=>mayImportar());
-    cont.querySelectorAll('[data-may-agregar]').forEach(b=>b.onclick=()=>{ maySave(MAYW.concat([{nombre:'', contacto:'', tipo:'cbaFact', telefono:'', notas:'', listaPeriodo:'', listaFecha:'', stockFecha:'', accionPor:''}])); drawMayoristas(); });
+    cont.querySelectorAll('[data-may-agregar]').forEach(b=>b.onclick=()=>{ maySumar([{nombre:'', contacto:'', tipo:'cbaFact', telefono:'', notas:'', listaPeriodo:'', listaFecha:'', stockFecha:'', accionPor:''}]); drawMayoristas(); });
     cont.querySelectorAll('[data-may-waweb]').forEach(c=>c.onchange=()=>{ try{ localStorage.setItem(MAY_WAWEB_KEY, c.checked?'1':'0'); }catch(e){} drawMayoristas(); });
     cont.querySelectorAll('[data-may-actualizar-act]').forEach(b=>b.onclick=()=>mayActualizarActividad());
     cont.querySelectorAll('[data-may-siguiente]').forEach(b=>b.onclick=()=>maySiguiente());
@@ -19184,7 +19253,7 @@ function buildFilterTable(cfg){
     tabla.querySelectorAll('[data-may-borrar]').forEach(b=>b.onclick=()=>{
       const mi=+b.dataset.mayBorrar, r=MAYW[mi]; if(!r) return;
       if(!confirm('¿Sacar a "'+(r.nombre||'(sin nombre)')+'" de la lista de mayoristas? No toca su ficha ni sus ventas.')) return;
-      maySave(MAYW.filter((x,j)=>j!==mi)); drawMayoristas();
+      mayBorrar(mi); drawMayoristas();
     });
   }
   // ---------- 💲 COTIZACIÓN RÁPIDA (11/11, pedido de Marcelo) ----------
@@ -19293,7 +19362,7 @@ function buildFilterTable(cfg){
   function mayCotCanal(){ try{ return localStorage.getItem(MAY_COT_CANAL_KEY)==='web' ? 'web' : 'app'; }catch(e){ return 'app'; } }
   function mayCotAbrir(mi){
     const modal=$('crm-cot-modal'); if(!modal) return;
-    COT={mi:(MAYW[mi]?mi:-1), cant:{}, envio:false, modo:'ambos', texto:'', editado:false, aviso:''};
+    COT={mi:(MAYW[mi]?mi:-1), fila:MAYW[mi]||null, cant:{}, envio:false, modo:'ambos', texto:'', editado:false, aviso:''};
     mayCotDraw(); modal.classList.add('open');
   }
   function mayCotCerrar(){ const modal=$('crm-cot-modal'); if(modal) modal.classList.remove('open'); }
@@ -19352,7 +19421,7 @@ function buildFilterTable(cfg){
   function mayCotCablear(body){
     const cambio=()=>{ COT.editado=false; COT.aviso=''; mayCotDraw(); };
     const fDe=cod=>{ const D=mayCotDatos(MAYW[COT.mi]); return (D.filas||[]).find(x=>x.codigo===cod); };
-    body.querySelectorAll('[data-cot-cli]').forEach(s=>s.onchange=()=>{ COT.mi=+s.value; COT.cant={}; COT.envio=false; COT.editado=false; COT.aviso=''; mayCotDraw(); });
+    body.querySelectorAll('[data-cot-cli]').forEach(s=>s.onchange=()=>{ COT.mi=+s.value; COT.fila=MAYW[COT.mi]||null; COT.cant={}; COT.envio=false; COT.editado=false; COT.aviso=''; mayCotDraw(); });
     body.querySelectorAll('[data-cot-mas]').forEach(b=>b.onclick=()=>{ const f=fDe(b.dataset.cotMas); if(!f) return; COT.cant[f.codigo]=(+COT.cant[f.codigo]||0)+f.ud; cambio(); });
     body.querySelectorAll('[data-cot-menos]').forEach(b=>b.onclick=()=>{ const f=fDe(b.dataset.cotMenos); if(!f) return; COT.cant[f.codigo]=Math.max(0,(+COT.cant[f.codigo]||0)-f.ud); cambio(); });
     body.querySelectorAll('[data-cot-in]').forEach(i=>i.onchange=()=>{ const f=fDe(i.dataset.cotCod); if(!f) return; COT.cant[f.codigo]=mayCotUnidades(f, i.dataset.cotIn, i.value); cambio(); });
@@ -19472,17 +19541,30 @@ function buildFilterTable(cfg){
   }
   let BNW=[], bnUnsub=null, bnConfirm=null, bnImg='', bnFiltro='', bnCargado=false;   // bnConfirm = {bi, accion} tras abrir un chat/mail
   function bnLoadLocal(){ try{ const d=JSON.parse(localStorage.getItem(BN_KEY)); if(Array.isArray(d)) return d; }catch(e){} return []; }
-  function bnSave(list){ BNW=list.slice();
-    if(window.__usaNube){ const c=fb(); if(c&&c.db) c.FS.setDoc(c.FS.doc(c.db,BN_COL,BN_DOC),{filas:BNW},{merge:true}).catch(e=>alert('Error al guardar: '+e.message)); else alert('Iniciá sesión.'); }
-    else { try{ localStorage.setItem(BN_KEY, JSON.stringify(BNW)); }catch(e){} }
+  // Cada cambio guarda solo su fila (ver GUARDADO POR FILA).
+  const BN_FILAS={titulo:'Base Nivel', col:BN_COL, doc:BN_DOC, claves:['nombre','telefono','zona'], prefijo:'bn', resync:()=>bnSubscribe()};
+  function bnGuardarLocal(){ try{ localStorage.setItem(BN_KEY, JSON.stringify(BNW)); }catch(e){} }
+  // El «¿Salió?» abierto sigue a SU fila aunque la lista cambie (los nuevos entran arriba y corren las posiciones).
+  function bnReubicar(){ if(!filaSeguir(BNW, bnConfirm, 'bi', BN_FILAS.claves)) bnConfirm=null; }
+  function bnAgregar(fila){
+    const nueva={...fila, id:filaNuevoId('bn')}; BNW=[nueva].concat(BNW); bnReubicar();
+    if(window.__usaNube) filasSumar(BN_FILAS, [nueva]); else bnGuardarLocal();
+  }
+  function bnBorrar(bi){
+    const vieja=BNW[bi]; if(!vieja) return; BNW=BNW.filter((x,j)=>j!==bi); bnReubicar();
+    if(window.__usaNube) filaQuitar(BN_FILAS, vieja); else bnGuardarLocal();
   }
   function bnBtnLabel(){ const seg=BNW.filter(bnTocaSeguimiento).length;
     return '📐 Base Nivel'+(BNW.length?(' ('+BNW.length+(seg?(' · '+seg+' a seguir'):'')+')'):''); }
   function bnSubscribe(){ if(!window.__usaNube){ BNW=bnLoadLocal(); return; } const c=fb(); if(!c||!c.db) return; if(bnUnsub)bnUnsub();
-    bnUnsub=c.FS.onSnapshot(c.FS.doc(c.db,BN_COL,BN_DOC), snap=>{ const d=snap.exists()?snap.data():null; BNW=(d&&Array.isArray(d.filas))?d.filas:[]; bnCargado=true;
+    bnUnsub=c.FS.onSnapshot(c.FS.doc(c.db,BN_COL,BN_DOC), snap=>{ const d=snap.exists()?snap.data():null; BNW=(d&&Array.isArray(d.filas))?d.filas:[]; bnCargado=true; bnReubicar();
       const btn=$('crm-tab-basenivel'); if(btn) btn.textContent=bnBtnLabel();
       const panel=$('crm-bn-panel'); if(panel && panel.style.display!=='none') drawBaseNivel(); }, err=>console.error('basenivel:',err)); }
-  function bnUpd(bi, fn){ const l=BNW.slice(); if(!l[bi]) return; l[bi]=fn({...l[bi]}); bnSave(l); }
+  function bnUpd(bi, fn){
+    const vieja=BNW[bi]; if(!vieja) return;
+    const l=BNW.slice(); l[bi]=fn({...vieja}); BNW=l; bnReubicar();
+    if(window.__usaNube) filaCambiar(BN_FILAS, vieja, fn); else bnGuardarLocal();
+  }
   // El flyer va al portapapeles DENTRO del clic y ANTES de abrir WhatsApp (Chrome exige gesto y foco,
   // misma lección que la imagen de Topes): en el chat, Ctrl+V y Enviar.
   function bnCopiarFlyer(){
@@ -19519,7 +19601,7 @@ function buildFilterTable(cfg){
     }
     const firma=bnFirma();
     if(p.accion==='mail') bnUpd(p.bi, r=>({...r, mailFecha:hoyISO, accionPor:firma, estado:(['pendiente','falta-dato'].includes(r.estado||'pendiente')?'contactado':r.estado), contactoFecha:(r.contactoFecha||hoyISO)}));
-    else bnUpd(p.bi, r=>bnAplicarEnvio(r, p.accion, firma, topesPcId(), Date.now()));
+    else { const pc=topesPcId(), ts=Date.now(); bnUpd(p.bi, r=>bnAplicarEnvio(r, p.accion, firma, pc, ts)); }
     const btn=$('crm-tab-basenivel'); if(btn) btn.textContent=bnBtnLabel();
     drawBaseNivel();
   }
@@ -19580,7 +19662,8 @@ function buildFilterTable(cfg){
     if(bi<0) bi=BNW.findIndex(r=>r && (r.nombre||'')===(b.nombre||''));
     if(bi<0) return false;
     const firma=bnLineaFirma(linea) || bnFirma();
-    if(b.estado==='enviado') bnUpd(bi, r=>bnSinReserva(bnAplicarEnvio(r, b.accion, firma, bnLineaPc(linea), Number(b.enviadoTs)||Date.now())));
+    const ts=Number(b.enviadoTs)||Date.now();
+    if(b.estado==='enviado') bnUpd(bi, r=>bnSinReserva(bnAplicarEnvio(r, b.accion, firma, bnLineaPc(linea), ts)));
     else if(b.estado==='sinwa') bnUpd(bi, r=>bnSinReserva(bnSinWa(r)));
     // Ese número ya tenía el mensaje en el chat: queda Contactado, sin sumar al tope ni sellar la hora.
     else if(b.estado==='repetido') bnUpd(bi, r=>bnSinReserva({...r, estado:(r.estado||'pendiente')==='pendiente'?'contactado':r.estado, contactoFecha:(r.contactoFecha||hoyISO), ultimoEnvioPc:(r.ultimoEnvioPc||bnLineaPc(linea)), notas:('(ya tenía el mensaje en el chat) '+(r.notas||'')).trim()}));
@@ -19819,7 +19902,7 @@ function buildFilterTable(cfg){
     if(!vista.length) html+='<tr><td colspan="8" style="color:#94a3b8">'+(BNW.length?'Ningún prospecto con ese filtro.':'Todavía no hay prospectos cargados.')+'</td></tr>';
     tabla.innerHTML=html+'</tbody>';
     cont.querySelectorAll('[data-bn-filtro]').forEach(b=>b.onclick=()=>{ bnFiltro=b.dataset.bnFiltro; drawBaseNivel(); });
-    cont.querySelectorAll('[data-bn-agregar]').forEach(b=>b.onclick=()=>{ bnSave([{nombre:'', rubro:'', zona:'', telefono:'', email:'', estado:'pendiente', notas:''}].concat(BNW)); bnFiltro=''; drawBaseNivel(); });
+    cont.querySelectorAll('[data-bn-agregar]').forEach(b=>b.onclick=()=>{ bnAgregar({nombre:'', rubro:'', zona:'', telefono:'', email:'', estado:'pendiente', notas:''}); bnFiltro=''; drawBaseNivel(); });
     const chkAuto=cont.querySelector('#bn-auto-chk');
     if(chkAuto) chkAuto.onchange=()=>{ try{ localStorage.setItem('vph_bn_auto_v1', chkAuto.checked?'1':'0'); }catch(e){}
       if(chkAuto.checked && topesAutoOn()) topesAutoArrancarReloj();
@@ -19839,13 +19922,13 @@ function buildFilterTable(cfg){
       const lk=topesWaLink(r.telefono); if(!lk) return;
       if(accion!=='seguimiento') bnCopiarFlyer();   // ANTES de abrir: al abrir WhatsApp la página pierde el foco
       window.open(lk+'&text='+encodeURIComponent(bnTexto(accion, r.nombre)), '_blank');
-      bnConfirm={bi, accion}; drawBaseNivel();
+      bnConfirm={bi, accion, fila:r}; drawBaseNivel();
     });
     tabla.querySelectorAll('[data-bn-mail]').forEach(b=>b.onclick=()=>{
       const bi=+b.dataset.bnMail, r=BNW[bi]; if(!r) return;
       bnCopiarFlyer();   // 02/10 (Marcelo): la imagen va DENTRO del mail, no adjunta → Ctrl+V en Gmail. Antes de abrir (gesto + foco).
       window.open(bnGmailLink(r.email), '_blank');
-      bnConfirm={bi, accion:'mail'}; drawBaseNivel();
+      bnConfirm={bi, accion:'mail', fila:r}; drawBaseNivel();
     });
     tabla.querySelectorAll('[data-bn-estado]').forEach(s=>s.onchange=()=>{ bnUpd(+s.dataset.bnEstado, r=>({...r, estado:s.value, estadoFecha:hoyISO})); drawBaseNivel(); });
     tabla.querySelectorAll('[data-bn-nombre]').forEach(i=>i.onchange=()=>bnUpd(+i.dataset.bnNombre, r=>({...r, nombre:i.value.trim()})));
@@ -19855,7 +19938,7 @@ function buildFilterTable(cfg){
     tabla.querySelectorAll('[data-bn-borrar]').forEach(b=>b.onclick=()=>{
       const bi=+b.dataset.bnBorrar, r=BNW[bi]; if(!r) return;
       if(!confirm('¿Sacar a "'+(r.nombre||'(sin nombre)')+'" de la lista de Base Nivel?')) return;
-      bnSave(BNW.filter((x,j)=>j!==bi)); drawBaseNivel();
+      bnBorrar(bi); drawBaseNivel();
     });
   }
   // ============ 🏪 CORRALONES NUEVOS (13/11, pedido de Marcelo) ============
@@ -19971,45 +20054,18 @@ function buildFilterTable(cfg){
       return hola+' ¿Cómo va? ¿Pudiste definir algo sobre el pedido? Cuando quieras te armo el primer envío 👌';
     return '';
   }
-  let CORW=[], corUnsub=null, corUltimo=0, corImg='', corFiltro='', corCargado=false, corCola=Promise.resolve();
+  let CORW=[], corUnsub=null, corUltimo=0, corImg='', corFiltro='', corCargado=false;
   function corLoadLocal(){ try{ const d=JSON.parse(localStorage.getItem(COR_KEY)); if(Array.isArray(d)) return d; }catch(e){} return []; }
-  // GUARDADO (02/12): la lista es UN documento y cada cambio escribía la lista ENTERA desde la copia de la pestaña: un
-  // clic en una pestaña atrasada borraba lo que se había anotado un instante antes. Ahora cada cambio se aplica, en una
-  // transacción, solo a SU fila sobre lo que está guardado en ese momento. Van en cola para que salgan en orden.
-  function corNuevoId(){ return 'cor_'+Date.now().toString(36)+Math.random().toString(36).slice(2,8); }
-  // La misma fila dentro de la lista guardada: por su id; las que todavía no lo tienen, por nombre + localidad +
-  // teléfono (alcanza con dos si desde otra pestaña cambiaron el tercero y no hay otra fila parecida).
-  function corUbicar(filas, r){
-    if(r.id){ const i=filas.findIndex(x=>x.id===r.id); if(i>=0) return i; }
-    const iguales=x=>['nombre','localidad','telefono'].filter(k=>String(x[k]||'')===String(r[k]||'')).length;
-    const libres=filas.map((x,i)=>({x,i})).filter(({x})=>!x.id || !r.id);
-    const exactas=libres.filter(({x})=>iguales(x)===3);
-    if(exactas.length) return (exactas.find(({x})=>x.notas===r.notas && x.estado===r.estado)||exactas[0]).i;
-    const casi=libres.filter(({x})=>iguales(x)===2 && ['nombre','telefono'].some(k=>x[k] && x[k]===r[k]));
-    return casi.length===1 ? casi[0].i : -1;
-  }
-  // `cambio(filas)` devuelve la lista nueva, o null si no hay nada que escribir (entonces, si hay `aviso`, se muestra).
-  function corEscribir(cambio, aviso){
-    if(!window.__usaNube){ try{ localStorage.setItem(COR_KEY, JSON.stringify(CORW)); }catch(e){} return; }
-    const c=fb(); if(!c||!c.db){ alert('Iniciá sesión.'); return; }
-    const ref=c.FS.doc(c.db,COR_COL,COR_DOC);
-    corCola=corCola.then(()=>c.FS.runTransaction(c.db, async tx=>{
-      const snap=await tx.get(ref), d=snap.exists()?snap.data():null;
-      const nuevas=cambio(((d&&Array.isArray(d.filas))?d.filas:[]).slice());
-      if(!nuevas) return false;
-      // El JSON de ida y vuelta saca los campos `undefined`, que Firestore rechaza.
-      tx.set(ref,{filas:JSON.parse(JSON.stringify(nuevas.map(x=>x.id?x:{...x, id:corNuevoId()})))},{merge:true});
-      return true;
-    })).then(escrito=>{ if(!escrito && aviso){ alert(aviso); corSubscribe(); } })
-      .catch(e=>{ alert('No se guardó el cambio en Corralones: '+e.message+'\n\nRevisá la conexión y repetilo.'); corSubscribe(); });
-  }
+  // Cada cambio guarda solo su fila (ver GUARDADO POR FILA).
+  const COR_FILAS={titulo:'Corralones', col:COR_COL, doc:COR_DOC, claves:['nombre','localidad','telefono'], prefijo:'cor', resync:()=>corSubscribe()};
+  function corGuardarLocal(){ try{ localStorage.setItem(COR_KEY, JSON.stringify(CORW)); }catch(e){} }
   function corAgregar(fila){
-    const nueva={...fila, id:corNuevoId()}; CORW=[nueva].concat(CORW);
-    corEscribir(filas=>filas.some(x=>x.id===nueva.id) ? null : [nueva].concat(filas));
+    const nueva={...fila, id:filaNuevoId('cor')}; CORW=[nueva].concat(CORW);
+    if(window.__usaNube) filasSumar(COR_FILAS, [nueva]); else corGuardarLocal();
   }
   function corBorrar(ci){
     const vieja=CORW[ci]; if(!vieja) return; CORW=CORW.filter((x,j)=>j!==ci);
-    corEscribir(filas=>{ const i=corUbicar(filas, vieja); if(i<0) return null; filas.splice(i,1); return filas; });
+    if(window.__usaNube) filaQuitar(COR_FILAS, vieja); else corGuardarLocal();
   }
   function corBtnLabel(){ const seg=CORW.filter(corTocaSeguimiento).length;
     return '🏪 Corralones'+(CORW.length?(' ('+CORW.length+(seg?(' · '+seg+' a seguir'):'')+')'):''); }
@@ -20017,12 +20073,10 @@ function buildFilterTable(cfg){
     corUnsub=c.FS.onSnapshot(c.FS.doc(c.db,COR_COL,COR_DOC), snap=>{ const d=snap.exists()?snap.data():null; CORW=(d&&Array.isArray(d.filas))?d.filas:[]; corCargado=true;
       const btn=$('crm-tab-corralones'); if(btn) btn.textContent=corBtnLabel();
       const panel=$('crm-cor-panel'); if(panel && panel.style.display!=='none') drawCorralones(); }, err=>console.error('corralones:',err)); }
-  // `fn` corre dos veces: sobre la copia en pantalla (para que responda ya) y sobre la fila guardada. Sin efectos propios.
   function corUpd(ci, fn){
     const vieja=CORW[ci]; if(!vieja) return;
     const l=CORW.slice(); l[ci]=fn({...vieja}); CORW=l;
-    corEscribir(filas=>{ const i=corUbicar(filas, vieja); if(i<0) return null; filas[i]=fn({...filas[i]}); return filas; },
-      'La fila de "'+(vieja.nombre||vieja.localidad||'sin nombre')+'" cambió desde otra pestaña y este cambio no se guardó. Fijate cómo quedó y repetilo.');
+    if(window.__usaNube) filaCambiar(COR_FILAS, vieja, fn); else corGuardarLocal();
   }
   // La lista de precios va COPIADA como imagen (misma cuenta de precios que el PDF): en el chat, Ctrl+V y Enviar.
   // El write() va DENTRO del clic y ANTES de abrir WhatsApp (Chrome exige gesto y foco).
