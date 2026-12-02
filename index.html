@@ -754,6 +754,19 @@
     if(d.length===11 && window.__cuitValido(d)) return {ok:true, tipo:'CUIT', digitos:d, fmt:d.slice(0,2)+'-'+d.slice(2,10)+'-'+d.slice(10)};
     return {ok:false, tipo:'', digitos:d, fmt:d};
   };
+  // 📍 La dirección de entrega puede estar cargada en el PEDIDO (Producción y Logística) o en la VENTA.
+  // Va la que esté COMPLETA (con número); si las dos lo están, la del pedido (es la de ese viaje). Un pedido
+  // que solo copió la dirección de la ficha no le gana a la de la venta. La ficha es el último recurso.
+  window.__mejorDireccion = function(pedidos, venta, ficha){
+    const t=s=>String(s==null?'':s).trim();
+    const junta=(a,b)=>[t(a),t(b)].filter(Boolean).join(' - ');
+    const clave=s=>t(s).toLowerCase().replace(/[^a-z0-9áéíóúñ]/g,'');
+    const f=ficha||{}, ven=t(venta&&venta.domicilioEntrega);
+    const utiles=(pedidos||[]).filter(p=>p && junta(p.direccion,p.ciudad) && !(ven && t(f.direccion) && clave(p.direccion)===clave(f.direccion)));
+    const cands=utiles.filter(p=>t(p.direccion)).map(p=>junta(p.direccion,p.ciudad))
+      .concat(ven?[ven]:[], utiles.filter(p=>!t(p.direccion)).map(p=>junta(p.direccion,p.ciudad)));
+    return cands.find(s=>/\d/.test(s)) || cands[0] || junta(f.direccion,f.localidad);
+  };
   // Sugerencia fiscal a partir del CUIT/DNI tipeado. `conocidos` = [{nombre,cuit,cond}] de fichas y
   // ventas anteriores. Devuelve null si no hay nada tipeado, o {condIva, tipo, seguro, motivo}:
   //   · DNI (7-8 dígitos)            → consumidor final → Factura B (seguro).
@@ -8356,10 +8369,8 @@ function buildFilterTable(cfg){
     const cs=(window.__catalogoClientes?window.__catalogoClientes():[]);
     const cu=String(v.cuit||'').replace(/\D/g,'');
     const cli=(cu&&cs.find(c=>String(c.cuit||'').replace(/\D/g,'')===cu))||cs.find(c=>(c.nombre||'').trim().toUpperCase()===(v.cliente||'').trim().toUpperCase())||{};
-    // Manda la dirección de ENTREGA cargada en la venta; si no hay, la de la ficha del cliente.
-    // La dirección cargada en Programar entregas (el pedido) también vale: se carga a veces ahí y no en la venta.
-    const peDir=((window.__pedidosDeVenta&&window.__pedidosDeVenta(v._uid))||[]).map(p=>[p.direccion,p.ciudad].filter(Boolean).join(' - ')).find(Boolean)||'';
-    const dom=String(v.domicilioEntrega||'').trim() || peDir || [cli.direccion, cli.localidad].filter(Boolean).join(' - ');
+    // La dirección puede estar en la venta o en el pedido (Programar entregas): va la completa.
+    const dom=window.__mejorDireccion((window.__pedidosDeVenta&&window.__pedidosDeVenta(v._uid))||[], v, cli);
     const items=(v.items||[]).filter(it=>it&&(it.desc||it.codigo)).map(it=>({codigo:it.codigo||'', desc:it.desc||'', cant:num(it.cant)}));
     // ⚠️ La fecha del remito es la de la ENTREGA, no la de la venta (pueden ser días distintos): se
     // propone HOY y se confirma en el formulario de datos de entrega. Lo mismo el transporte, que la
@@ -9240,6 +9251,7 @@ function buildFilterTable(cfg){
     if(editing.items.some(it=>num(it.precioUnit)<0) && calc(editing).total<0){ alert('El total no puede quedar negativo: el descuento es mayor que lo cotizado.'); return; }
     if(!window.__confirmarDescuentoMayorista(editing, editing._uid && DB.ventas.find(x=>x._uid===editing._uid))) return;
     const esAlta=!editing._uid;   // ANTES de asignarle el uid: después todo parece edición
+    const domAntes=String(((!esAlta && DB.ventas.find(x=>x._uid===editing._uid))||{}).domicilioEntrega||'').trim();
     if(!editing._uid) editing._uid=newUid();
     vincularLeadAntes(editing);
     const cb=_onSaved; _onSaved=null;
@@ -9255,7 +9267,7 @@ function buildFilterTable(cfg){
       if(esAlta && window.__aceptarPresupuestoDeVenta){ try{ window.__aceptarPresupuestoDeVenta(v); }catch(e){ console.error('aceptar presupuesto:',e); } }
       // Una venta YA pasada a producción que cambió de renglones: su pedido no se entera solo y Stock y
       // Faltantes seguiría contando lo de antes (23/10, TOTAL CONTAINERS). Producción compara y ofrece.
-      if(!esAlta && window.__ofrecerActualizarPedido){ try{ window.__ofrecerActualizarPedido(v); }catch(e){ console.error('actualizar pedido:',e); } }
+      if(!esAlta && window.__ofrecerActualizarPedido){ try{ window.__ofrecerActualizarPedido(v, domAntes); }catch(e){ console.error('actualizar pedido:',e); } }
     });
   }
 
@@ -25314,19 +25326,27 @@ function buildFilterTable(cfg){
     });
     window.__wa.modal({ titulo:'Programa del transportista', destino:'Copiá y pegá en el chat del transportista', texto:out.trim() });
   }
+  // La dirección que HOY está cargada para un remito ya emitido (su pedido, o los de su venta, y la venta).
+  window.__direccionDeRemito = function(r){
+    if(!r) return '';
+    let peds=pedidos.filter(p=>p && r.pedidoUid && p._uid===r.pedidoUid);
+    if(!peds.length && r.ventaUid) peds=pedidos.filter(p=>p && (p.ventaUid===r.ventaUid || (p.ventaUids||[]).indexOf(r.ventaUid)>=0));
+    const vUid=r.ventaUid || (peds[0]&&peds[0].ventaUid);
+    const venta=(vUid && window.__ventasTodas)?window.__ventasTodas().find(x=>x._uid===vUid):null;
+    return window.__mejorDireccion(peds, venta, null);
+  };
   // Objeto de remito de un pedido, con el plan REAL de pallets de cada ítem (el que ve Gustavo al
   // cargar el camión y el que usa el descuento de stock). Lo consume también el Asistente, así que
   // el remito sale igual desde los dos lados. `fecha` permite imprimirlo con la de la entrega.
   window.__remitoPedidoObj = function(pe, fecha){
     const cs=(window.__catalogoClientes?window.__catalogoClientes():[]);
     const cli=cs.find(c=>norm(c.nombre)===norm(pe.cliente))||{};   // norm(): mismo criterio que snapCliente, tolera tildes y espacios de más
-    // ⚠️ El pedido copia la dirección de la venta AL CREARSE: si después se carga o corrige en la venta
-    // (pasó 08/10: la cargaron en la venta con el pedido ya hecho), la copia queda vieja y el remito
-    // salía sin ella. La dirección de entrega de la venta VIVA manda; la copia del pedido es el respaldo
-    // (la sesión de Gustavo no lee vph_ventas: ahí sigue valiendo lo que trae el pedido).
+    // La dirección puede estar cargada en el pedido o en la venta: va la completa (ver __mejorDireccion).
+    // La sesión de Gustavo no lee vph_ventas: ahí vale lo que trae el pedido. Si este pedido no tiene calle,
+    // se miran los otros pedidos de la misma venta (entrega partida).
     const vVenta=(pe.ventaUid && typeof window!=='undefined' && window.__ventasTodas)?window.__ventasTodas().find(x=>x._uid===pe.ventaUid):null;
-    const domVenta=vVenta?String(vVenta.domicilioEntrega||'').trim():'';
-    const dom=domVenta || dirPed(pe) || [cli.direccion, cli.localidad].filter(Boolean).join(' - ') || '';
+    const hermanos=(!String(pe.direccion||'').trim() && pe.ventaUid && typeof pedidos!=='undefined')?pedidos.filter(p=>p && p!==pe && p._uid!==pe._uid && p.ventaUid===pe.ventaUid):[];
+    const dom=window.__mejorDireccion([pe].concat(hermanos), vVenta, cli);
     const rows=cargaRows(pe);
     // El mismo producto puede venir en DOS renglones: cada renglón se empareja con SU fila (misma
     // clave Y misma aparición `j`), no con la primera que matchee — si no, el segundo ULC60 salía en
@@ -25372,7 +25392,8 @@ function buildFilterTable(cfg){
     const fin=String(pe.transporteFinal||'').trim();
     const contacto=String(pe.contactoEntrega||'').trim();
     const retira=norm(pe.transporte)===norm('Retira cliente');
-    if(!retira && !dirPed(pe).trim()) falta.push('domicilio de entrega');
+    const vDom=(pe.ventaUid && window.__ventasTodas)?window.__ventasTodas().find(x=>x._uid===pe.ventaUid):null;
+    if(!retira && !dirPed(pe).trim() && !String((vDom&&vDom.domicilioEntrega)||'').trim()) falta.push('domicilio de entrega');
     if(fin){
       if(!tieneTel(contacto)) falta.push('con quién coordinar en destino (nombre y teléfono)');
       if(!(num(pe.valorDeclarado)>0 || valorMercaderiaDe(pe)>0)) falta.push('valor declarado');
@@ -26212,13 +26233,14 @@ function buildFilterTable(cfg){
   //  · entregado, partido en varios viajes (✂️) o con varias ventas unidas (➕) → solo AVISA: ahí no hay
   //    una cuenta segura de qué cambiar, y tocarlo podría descontar stock de más.
   // Devuelve qué pasó ('sin-pedido' · 'igual' · 'actualizado' · 'no' · 'entregado' · 'varias' · 'partido').
-  window.__ofrecerActualizarPedido = function(v){
+  window.__ofrecerActualizarPedido = function(v, domAntes){
     if(!v || !v._uid || !window.__pedidosDeVenta) return 'sin-pedido';
     const peds=window.__pedidosDeVenta(v._uid);
     if(!peds || !peds.length) return 'sin-pedido';
-    // La dirección de entrega cargada en la venta DESPUÉS de pasarla a producción no llegaba al pedido (ni al remito de Gustavo): se copia si el pedido no tiene una propia.
+    // La dirección cargada o corregida en la venta DESPUÉS de pasarla a producción se copia al pedido si este no
+    // tiene una propia, o si todavía tiene la copia de la anterior (lo tipeado en Producción no se pisa).
     const domV=String(v.domicilioEntrega||'').trim();
-    if(domV){ peds.forEach(p=>{ if(p.estado==='entregado' || dirPed(p).trim()) return; p.direccion=domV; p.ciudad=''; const c0=fb(); if(c0&&c0.db) c0.FS.setDoc(c0.FS.doc(c0.db,'vph_pedidos',p._uid),{direccion:domV,ciudad:''},{merge:true}).catch(e=>console.error('dirección al pedido:',e)); }); }
+    if(domV){ peds.forEach(p=>{ const copiaVieja=!!domAntes && domAntes!==domV && String(p.direccion||'').trim()===domAntes && !String(p.ciudad||'').trim(); if(p.estado==='entregado' || (dirPed(p).trim() && !copiaVieja)) return; p.direccion=domV; p.ciudad=''; const c0=fb(); if(c0&&c0.db) c0.FS.setDoc(c0.FS.doc(c0.db,'vph_pedidos',p._uid),{direccion:domV,ciudad:''},{merge:true}).catch(e=>console.error('dirección al pedido:',e)); }); }
     const ventaItems=itemsPedidoDeVenta(v);
     const cli=v.cliente||'—';
     if(peds.length>1){
@@ -28499,11 +28521,18 @@ function buildFilterTable(cfg){
       items:(o.items||[]).map(it=>({codigo:it.codigo||'', desc:it.desc||'', cant:num(it.cant), pallets:(it.pallets||null)})),
       usuario:u, ts:new Date().toISOString() };
   }
+  // Un remito emitido ANTES de cargar la dirección (o con una sin número) se reimprime con la que se cargó después.
+  function domicilioReimpresion(r){
+    const g=String(r.domicilioEntrega||'').trim();
+    if(/\d/.test(g) || !window.__direccionDeRemito) return g;
+    const hoy=String(window.__direccionDeRemito(r)||'').trim();
+    return (hoy && (!g || /\d/.test(hoy))) ? hoy : g;
+  }
   // Vuelve a armar el objeto de impresión de un remito ya emitido (reimpresión con el MISMO número).
   window.__remitoParaImprimir = function(r){
     return { numero:r.numero||'', numeroInt:r.numeroInt, fecha:r.fecha||'', transportista:r.transportista||'',
       clienteNombre:r.cliente||'', clienteCuit:r.clienteCuit||'', clienteCondIva:r.clienteCondIva||'',
-      clienteTel:r.clienteTel||'', domicilioEntrega:r.domicilioEntrega||'', ventaUid:r.ventaUid||'', valorDeclarado:num(r.valorDeclarado)||0,
+      clienteTel:r.clienteTel||'', domicilioEntrega:domicilioReimpresion(r), ventaUid:r.ventaUid||'', valorDeclarado:num(r.valorDeclarado)||0,
       pagoEnvio:r.pagoEnvio==='destino'?'destino':'origen', contactoEntrega:String(r.contactoEntrega||'').trim(), dniEntrega:String(r.dniEntrega||'').replace(/\D/g,''),
       comprobanteAsoc:r.comprobante||'', pedidoUid:r.pedidoUid||'', items:(r.items||[]).slice(), yaEmitido:true };
   };
