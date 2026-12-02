@@ -746,6 +746,14 @@
     let dv=11-(t%11); if(dv===11) dv=0; if(dv===10) return false;
     return dv===+d[10];
   };
+  // 🪪 Documento de quien recibe una carga: DNI (7-8 dígitos), o CUIT si quien recibe es una empresa
+  // (11 dígitos con dígito verificador). Una sola regla para el pedido, el remito y la página Remitos.
+  window.__docRecibe = function(s){
+    const d=String(s==null?'':s).replace(/\D/g,'');
+    if(d.length===7||d.length===8) return {ok:true, tipo:'DNI', digitos:d, fmt:d.replace(/\B(?=(\d{3})+(?!\d))/g,'.')};
+    if(d.length===11 && window.__cuitValido(d)) return {ok:true, tipo:'CUIT', digitos:d, fmt:d.slice(0,2)+'-'+d.slice(2,10)+'-'+d.slice(10)};
+    return {ok:false, tipo:'', digitos:d, fmt:d};
+  };
   // Sugerencia fiscal a partir del CUIT/DNI tipeado. `conocidos` = [{nombre,cuit,cond}] de fichas y
   // ventas anteriores. Devuelve null si no hay nada tipeado, o {condIva, tipo, seguro, motivo}:
   //   · DNI (7-8 dígitos)            → consumidor final → Factura B (seguro).
@@ -24462,7 +24470,7 @@ function buildFilterTable(cfg){
     partes.push(cont ? 'coordinar con '+esc(cont) : '<span style="color:var(--amber)">falta con quién coordinar</span>');
     const val=num(pe.valorDeclarado)||num(pe.valorMercaderia);
     if(val>0) partes.push('valor declarado $ '+nf(val));
-    { const dni=String(pe.dniEntrega||'').replace(/\D/g,''); partes.push((dni.length>=7&&dni.length<=8) ? 'DNI '+esc(dni) : '<span style="color:var(--amber)">falta el DNI de quien recibe</span>'); }
+    { const r=window.__docRecibe(pe.dniEntrega); partes.push(r.ok ? r.tipo+' '+esc(r.digitos) : '<span style="color:var(--amber)">falta el DNI o CUIT de quien recibe</span>'); }
     const pend = pe.despachoListo===false ? '<div style="margin-top:4px;color:#c0392b;font-weight:800">⏳ FALTAN DATOS DEL DESPACHO (valor declarado, con quién coordinar y teléfono) — NO IMPRIMIR EL REMITO hasta que se confirmen</div>' : '';
     return '<div class="pe-despacho">🔁 '+(quien?esc(quien)+' lo lleva y ':'')+'se DESPACHA EN <b>'+esc(fin.toUpperCase())+'</b> · '+partes.join(' · ')+pend+'</div>';
   }
@@ -25280,8 +25288,8 @@ function buildFilterTable(cfg){
     }
     // 🪪 Transporte de larga distancia (Brío, Logincor, Biletta, González, Diemar…): exige el DNI de quien recibe.
     { const quien = fin || (pe.transporte && pe.transporte!=='Sin asignar' ? pe.transporte : '');
-      const dni = String(pe.dniEntrega||'').replace(/\D/g,'');
-      if(quien && window.__transporteDeCarga && window.__transporteDeCarga(quien) && (dni.length<7 || dni.length>8)) falta.push('DNI de quien recibe (el transporte lo exige para entregar)'); }
+      const dniOk = !!(window.__docRecibe && window.__docRecibe(pe.dniEntrega).ok);
+      if(quien && window.__transporteDeCarga && window.__transporteDeCarga(quien) && !dniOk) falta.push('DNI o CUIT de quien recibe (el transporte lo exige para entregar)'); }
     return falta;
   }
   function imprimirRemito(pe){
@@ -25793,8 +25801,8 @@ function buildFilterTable(cfg){
               '<div class="cmp-field" style="flex:1 1 100%;border:1px dashed var(--border);border-radius:8px;padding:8px 10px"><label style="display:flex;gap:8px;align-items:flex-start;font-weight:700"><input type="checkbox" id="pd-listo" style="margin-top:3px"'+(editPed.despachoListo!==false?' checked':'')+'> <span>✅ Ya tengo todos los datos del despacho (valor declarado, con quién coordinar y teléfono)<br><span style="font-weight:400;color:var(--muted);font-size:11.5px">Si lo dejás SIN tildar, Gustavo no puede imprimir el remito y el viaje muestra «faltan datos». Tildalo cuando los tengas.</span></span></label></div>'+
               '<div class="cmp-field" style="flex:1 1 100%"><label>Coordinar la entrega con (nombre y teléfono)</label><input id="pd-contacto" value="'+esc(contacto0)+'" placeholder="Nombre y teléfono del comprador. Ej: Erick Rodríguez — 3571349174"></div>'+
             '</div></div></div>'+
-        '<div class="cmp-field" id="pd-dni-box" style="grid-column:1/-1"'+(dniExigido(pe)?'':' hidden')+'><label>🪪 DNI de quien recibe <span style="font-weight:400;color:var(--muted)">(lo exige el transporte para entregar; sin esto no se imprime el remito)</span></label>'+
-          '<input id="pd-dni" inputmode="numeric" value="'+esc(pe.dniEntrega||'')+'" placeholder="Ej: 30123456"></div>'+
+        '<div class="cmp-field" id="pd-dni-box" style="grid-column:1/-1"'+(dniExigido(pe)?'':' hidden')+'><label>🪪 DNI de quien recibe, o CUIT si es una empresa <span style="font-weight:400;color:var(--muted)">(lo exige el transporte para entregar; sin esto no se imprime el remito)</span></label>'+
+          '<input id="pd-dni" inputmode="numeric" value="'+esc(pe.dniEntrega||'')+'" placeholder="DNI: 30123456 · CUIT: 30123456789"></div>'+
         '<div class="cmp-field"><label>Ciudad / localidad</label><input id="pp-ciudad" value="'+esc(pe.ciudad)+'"></div>'+
         '<div class="cmp-field col2"><label>Dirección de entrega</label><input id="pp-dir" value="'+esc(pe.direccion)+'" placeholder="Dónde hay que descargar"></div>'+
         '<div class="cmp-field"><label>Estado</label><select id="pp-estado">'+EST_PED.map(e=>'<option value="'+e.k+'"'+(pe.estado===e.k?' selected':'')+'>'+e.l+'</option>').join('')+'</select></div>'+
@@ -27457,10 +27465,10 @@ function buildFilterTable(cfg){
   // el remito NO se genera sin un DNI de 7 u 8 dígitos. Se exporta para que Producción lo use al armar el pedido.
   window.__transporteDeCarga = necesitaValorDeclarado;
   const dniDigitos = s => String(s==null?'':s).replace(/\D/g,'');
-  const dniValido = s => { const d=dniDigitos(s); return d.length>=7 && d.length<=8; };
-  const dniFmt = s => { const d=dniDigitos(s); return d.length>=7 ? d.replace(/\B(?=(\d{3})+(?!\d))/g,'.') : d; };
-  // Si el cliente se identifica con DNI (no con CUIT), es el sugerido; se puede corregir en el formulario.
-  const dniDeCuit = c => { const d=dniDigitos(c); return (d.length>=7 && d.length<=8) ? d : ''; };
+  const dniValido = s => window.__docRecibe(s).ok;   // DNI, o CUIT si es una empresa
+  const dniFmt = s => window.__docRecibe(s).fmt;
+  // Sugerido: el DNI del cliente, o su CUIT si es una empresa (30/33/34). Se puede corregir en el formulario.
+  const dniDeCuit = c => { const r=window.__docRecibe(c); return (r.ok && (r.tipo==='DNI' || /^3[034]/.test(r.digitos))) ? r.digitos : ''; };
   // Quién paga el flete es EDITABLE (pedido de Marcelo, 25/09): el default es "EN ORIGEN, facturar
   // a VPH" (lo de siempre), pero hay casos puntuales donde el cliente lo abona directo en destino —
   // ahí la leyenda tiene que decir eso, no inventarle a VPH una factura que no le va a llegar.
@@ -27481,7 +27489,7 @@ function buildFilterTable(cfg){
       '<div><b>Coordinar entrega en destino con:</b> '+(String(obj.contactoEntrega||'').trim()
         ? esc(String(obj.contactoEntrega).trim())
         : esc(obj.clienteNombre||'—')+' — Tel: '+(obj.clienteTel?esc(obj.clienteTel):'......................'))+'</div>'+
-      ((d=>d.length>=7?'<div><b>DNI de quien recibe:</b> '+esc(d.replace(/\B(?=(\d{3})+(?!\d))/g,'.'))+'</div>':'')(String(obj.dniEntrega||'').replace(/\D/g,'')))+
+      ((r=>r.ok?'<div><b>'+r.tipo+' de quien recibe:</b> '+esc(r.fmt)+'</div>':'')(window.__docRecibe(obj.dniEntrega)))+
     '</div>';
   }
   // Cómo se nombra una venta en el remito (pedido de Marcelo, 30/07): una venta sin factura se
@@ -27709,8 +27717,8 @@ function buildFilterTable(cfg){
           '<input id="rem-valor" value="'+esc(obj.valorDeclarado?num(obj.valorDeclarado).toLocaleString('es-AR',{maximumFractionDigits:2}):'')+'" placeholder="Ej: 1.500.000" style="'+inp+'">'+
           '<label style="'+lbl+'">Coordinar la entrega con <span style="font-weight:400;color:#888">(nombre y teléfono; vacío = el cliente)</span></label>'+
           '<input id="rem-contacto" value="'+esc(obj.contactoEntrega||'')+'" placeholder="Ej: Erick Rodríguez — 3571349174" style="'+inp+'">'+
-          '<label style="'+lbl+'">🪪 DNI de quien recibe <span style="font-weight:400;color:#b91c1c">(obligatorio: el transporte lo exige para entregar)</span></label>'+
-          '<input id="rem-dni" inputmode="numeric" value="'+esc(dniFmt(obj.dniEntrega||dniDeCuit(obj.clienteCuit)))+'" placeholder="Ej: 30.123.456" style="'+inp+'">'
+          '<label style="'+lbl+'">🪪 DNI de quien recibe, o CUIT si es una empresa <span style="font-weight:400;color:#b91c1c">(obligatorio: el transporte lo exige para entregar)</span></label>'+
+          '<input id="rem-dni" inputmode="numeric" value="'+esc(dniFmt(obj.dniEntrega||dniDeCuit(obj.clienteCuit)))+'" placeholder="DNI: 30.123.456 · CUIT: 30-12345678-9" style="'+inp+'">'
           :'')+
         '<div style="display:flex;gap:8px;margin-top:16px">'+
           '<button id="rem-cancel" class="cmp-btn" style="flex:0 0 auto">Cancelar</button>'+
@@ -27741,7 +27749,7 @@ function buildFilterTable(cfg){
         leer();
         if(!obj.fecha){ alert('Cargá la fecha de entrega — es la que va impresa en el remito.'); return; }
         // 🪪 Condición dura (sin "generar igual"): un transporte de carga no entrega sin el DNI de quien recibe.
-        if(necesitaValorDeclarado(transp) && !dniValido(obj.dniEntrega)){ alert('Falta el DNI de quien recibe (7 u 8 números).\n\n'+transp+' lo exige para entregar la carga: sin el DNI no se puede generar el remito.'); return; }
+        if(necesitaValorDeclarado(transp) && !dniValido(obj.dniEntrega)){ alert('Falta el DNI de quien recibe (7 u 8 números), o el CUIT si es una empresa (11 números, bien escrito).\n\n'+transp+' lo exige para entregar la carga: sin ese dato no se puede generar el remito.'); return; }
         if(!obj.domicilioEntrega && !confirm('El remito va a salir SIN dirección de entrega (queda el renglón para completarlo a mano).\n\n¿Generarlo igual?')) return;
         if(necesitaValorDeclarado(transp) && !(num(obj.valorDeclarado)>0) && !confirm('El remito va a salir SIN el valor declarado de la mercadería — el transporte lo va a pedir para cotizar el seguro.\n\n¿Generarlo igual?')) return;
         obj.transportista=transp;
@@ -28355,7 +28363,7 @@ function buildFilterTable(cfg){
     f=f||{};
     // Con pedido manda el PEDIDO: uno partido en dos viajes (✂️) son dos pedidos de la MISMA venta y cada
     // uno lleva su remito; mirar la venta mostraría el 2º viaje como ya emitido.
-    return DB.remitos.filter(r=> f.pedidoUid ? r.pedidoUid===f.pedidoUid : (f.ventaUid && r.ventaUid===f.ventaUid))
+    return DB.remitos.filter(r=> f.pedidoUid ? (r.pedidoUid===f.pedidoUid || (!r.pedidoUid && !!f.ventaUid && r.ventaUid===f.ventaUid)) : (!!f.ventaUid && r.ventaUid===f.ventaUid))
       .sort((a,b)=> num(b.numeroInt)-num(a.numeroInt));
   };
   // Próximo número, solo para mostrarlo antes de emitir (NO lo consume).
@@ -28513,7 +28521,7 @@ function buildFilterTable(cfg){
         // falta y no hay que ensuciar el papel con un dato que no le sirve a nadie.
         campo('Valor declarado (para el seguro del transporte)','<input id="rmt-valor" value="'+esc(r.valorDeclarado?numAR(r.valorDeclarado).toLocaleString('es-AR',{maximumFractionDigits:2}):'')+'" placeholder="Ej: 1.500.000">')+
         campo('Coordinar la entrega con (nombre y teléfono)','<input id="rmt-contacto" value="'+esc(r.contactoEntrega||'')+'" placeholder="Vacío = el cliente">','col2')+
-        campo('🪪 DNI de quien recibe (lo exigen los transportes de carga)','<input id="rmt-dni" inputmode="numeric" value="'+esc(r.dniEntrega||'')+'" placeholder="Ej: 30123456">')+
+        campo('🪪 DNI de quien recibe, o CUIT si es empresa','<input id="rmt-dni" inputmode="numeric" value="'+esc(r.dniEntrega||'')+'" placeholder="DNI o CUIT">')+
         campo('Pago del envío','<select id="rmt-pago"><option value="origen"'+(r.pagoEnvio!=='destino'?' selected':'')+'>VPH — pago en origen</option>'+
           '<option value="destino"'+(r.pagoEnvio==='destino'?' selected':'')+'>El cliente en destino</option></select>')+
         campo('Factura / venta asociada','<select id="rmt-venta"><option value="">— Sin asociar —</option>'+
@@ -28570,8 +28578,8 @@ function buildFilterTable(cfg){
   function guardarEdicion(){
     const r=editando; if(!r) return;
     if(!String(r.fecha||'').trim()){ alert('El remito necesita la fecha de entrega.'); return; }
-    // Un DNI cargado tiene que ser válido (7 u 8 números). Un remito viejo sin DNI se puede seguir editando.
-    { const d=String(r.dniEntrega||'').replace(/\D/g,''); if(d && (d.length<7 || d.length>8)){ alert('El DNI de quien recibe tiene que tener 7 u 8 números.'); return; } }
+    // Un DNI o CUIT cargado tiene que ser válido. Un remito viejo sin ese dato se puede seguir editando.
+    { const d=String(r.dniEntrega||'').replace(/\D/g,''); if(d && !window.__docRecibe(d).ok){ alert('Revisá el documento de quien recibe: DNI de 7 u 8 números, o CUIT de 11 números bien escrito.'); return; } }
     r.items=(r.items||[]).filter(it=>it&&(it.desc||it.codigo)&&num(it.cant)>0);
     r.editadoPor=(fb()&&fb().auth&&fb().auth.currentUser)?fb().auth.currentUser.email:'';
     r.editadoTs=new Date().toISOString();
