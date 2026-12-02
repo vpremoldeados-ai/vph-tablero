@@ -30277,13 +30277,22 @@ function buildFilterTable(cfg){
   }
 
    
+  function guardarCbuEmp(uid, cbu){
+    const i=EMP.findIndex(x=>x._uid===uid); if(i<0) return;
+    EMP[i]={...EMP[i], cbu};
+    if(window.__usaNube){ const c=fb(); if(c&&c.db) c.FS.setDoc(c.FS.doc(c.db,COL_E,uid), {cbu}, {merge:true}).catch(er=>alert('Error al guardar el alias: '+er.message)); }
+    else persistEmp(EMP[i]);
+    renderEmp();
+  }
+
+   
   function renderEmp(){
     const q=String(filtroEmp.q||'').trim().toLowerCase();
     let lista=EMP.slice().sort((a,b)=> (num(a.legajo)||999)-(num(b.legajo)||999) || String(a.nombre||'').localeCompare(String(b.nombre||'')));
     if(!filtroEmp.bajas) lista=lista.filter(e=>e.activo!==false);
     if(q) lista=lista.filter(e=>[e.nombre,e.dni,e.cuil,e.legajo,e.puesto].some(v=>String(v||'').toLowerCase().indexOf(q)>=0));
-    let html='<tr><th>Legajo</th><th>Nombre</th><th>DNI / CUIL</th><th>Ingreso</th><th class="n">Antigüedad</th><th>Puesto</th><th class="n">Básico mes</th><th>Estado</th><th></th></tr>';
-    if(!lista.length) html+='<tr><td colspan="9" style="padding:14px;color:var(--muted)">No hay empleados cargados.</td></tr>';
+    let html='<tr><th>Legajo</th><th>Nombre</th><th>DNI / CUIL</th><th>Ingreso</th><th class="n">Antigüedad</th><th>Puesto</th><th class="n">Básico mes</th><th>Alias / CBU para transferir</th><th>Estado</th><th></th></tr>';
+    if(!lista.length) html+='<tr><td colspan="10" style="padding:14px;color:var(--muted)">No hay empleados cargados.</td></tr>';
     lista.forEach(e=>{
       const ant=antiguedadA(e.fechaIngreso, e.fechaEgreso);
       html+='<tr>'+
@@ -30294,11 +30303,19 @@ function buildFilterTable(cfg){
         '<td class="n">'+(ant>0?ant.toFixed(1)+' años':'—')+'</td>'+
         '<td>'+esc(e.puesto||'—')+'</td>'+
         '<td class="n">'+money0(e.basicoMes)+'</td>'+
+        '<td data-sortval="'+esc(e.cbu||'')+'"><span style="display:flex;gap:4px;align-items:center"><input data-ecbu="'+esc(e._uid)+'" value="'+esc(e.cbu||'')+'" placeholder="Falta el alias" title="'+esc(e.cbu||'')+'" style="width:170px;min-width:0;padding:5px 7px;font-size:12.5px'+(e.cbu?'':';border-color:var(--amber)')+'">'+
+          (e.cbu?'<button class="cmp-rowbtn" data-ecopia="'+esc(e._uid)+'" title="Copiar">📋</button>':'')+'</span>'+
+          (e.banco?'<span style="color:var(--muted);font-size:11px">'+esc(e.banco)+'</span>':'')+'</td>'+
         '<td>'+(e.activo===false?'<span style="color:var(--muted)">Baja'+(e.fechaEgreso?' '+fmtFecha(e.fechaEgreso):'')+'</span>':'<span style="color:var(--green)">Activo</span>')+'</td>'+
         '<td style="text-align:center"><button class="cmp-rowbtn" data-eedit="'+esc(e._uid)+'">✎ Abrir legajo</button></td></tr>';
     });
     $('sue-tabla-emp').innerHTML=html;
     $('sue-tabla-emp').querySelectorAll('button[data-eedit]').forEach(b=> b.onclick=()=>abrirLegajo(EMP.find(x=>x._uid===b.dataset.eedit)));
+    $('sue-tabla-emp').querySelectorAll('input[data-ecbu]').forEach(i=> i.onchange=()=>guardarCbuEmp(i.dataset.ecbu, i.value.trim()));
+    $('sue-tabla-emp').querySelectorAll('button[data-ecopia]').forEach(b=> b.onclick=()=>{
+      const e=EMP.find(x=>x._uid===b.dataset.ecopia); if(!e) return;
+      navigator.clipboard.writeText(String(e.cbu||'').trim()).then(()=>{ b.textContent='✓'; setTimeout(()=>{ b.textContent='📋'; },1500); }).catch(()=>alert('No se pudo copiar: '+(e.cbu||'')));
+    });
     if(window.__ordenable) window.__ordenable('sue-tabla-emp');
     renderRopa();
   }
