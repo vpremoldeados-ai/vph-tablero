@@ -1165,6 +1165,66 @@ window.__demoSeed = function () {
     return f && f.listaPrecios ? window.__normLista(f.listaPrecios) : '';
   };
    
+  window.__redibujarConFoco = function(redibujar){
+    const id=(typeof document!=='undefined' && document.activeElement) ? document.activeElement.id : '';
+    redibujar();
+    if(id){ const el=document.getElementById(id); if(el && el.focus) el.focus(); }
+  };
+   
+   
+  window.__listaDeCategoria = function(cat){
+    const c=String(cat||''), sf=/desc(uento)?\s*10[.,]5/i.test(c);
+    const buscar = re => LISTAS_PRECIO_ARR.find(l=>re.test(l)) || '';
+    if(/mayorista/i.test(c)) return buscar(sf ? /mayorista sin factura/i : /mayorista factur/i);
+    if(/minorista/i.test(c)) return buscar(sf ? /minorista sin factura/i : /minorista consumidor final/i);
+    return '';
+  };
+   
+   
+   
+   
+   
+   
+  window.__claveCliente = function(n){
+    return String(n||'').toUpperCase().normalize('NFD').replace(/[̀-ͯ]/g,'').split(/[^A-Z0-9]+/).filter(Boolean).sort().join(' ');
+  };
+  window.__listaSugerida = function(nombre){
+    const k=window.__claveCliente(nombre); if(!k) return null;
+    const es = x => window.__claveCliente(x)===k;
+    const categoriaPara = (lista, cat) => {
+      const may=/mayorista/i.test(lista), sf=/sin factura/i.test(lista);
+      if(cat && /mayorista/i.test(cat)===may) return cat;
+      return may ? (sf?'MAYORISTA Desc 10.5%':'MAYORISTA') : (sf?'Minorista Descuento 10.5%':'MINORISTA');
+    };
+    const ficha=(window.__catalogoClientes ? window.__catalogoClientes() : []).find(c=>es(c.nombre));
+    if(ficha){
+      if(ficha.listaPrecios){ const l=window.__normLista(ficha.listaPrecios); return {lista:l, categoria:categoriaPara(l, ficha.categoria), motivo:'es la lista propia de su ficha'}; }
+      const l=window.__listaDeCategoria(ficha.categoria);
+      if(l) return {lista:l, categoria:ficha.categoria, motivo:'por la categoría de su ficha ('+ficha.categoria+')'};
+    }
+    const fm = s => { const a=String(s||'').slice(0,10).split('-'); return a.length===3 ? a[2]+'/'+a[1] : ''; };
+    const juntar = (arr, orden, texto) => (arr||[]).filter(d=>d && es(d.cliente) && String(d.listaPrecios||'').trim()).map(d=>({d, orden, texto}));
+    const todos = [].concat(
+      juntar((window.__presupuestosTodos ? window.__presupuestosTodos() : []).filter(p=>p.estado!=='rechazado' && !p.reemplazadoPor), 3, d=>'su presupuesto '+(d.numero||'')),
+      juntar(window.__leadsTodos ? window.__leadsTodos() : [], 2, ()=>'su lead'),
+      juntar((window.__ventasTodas ? window.__ventasTodas() : []).filter(v=>!/cr[eé]dito|d[eé]bito/i.test(String(v.tipoComprobante||''))), 1, ()=>'su última venta'));
+    todos.sort((a,b)=>String(b.d.fecha||'').localeCompare(String(a.d.fecha||'')) || b.orden-a.orden);
+    const u=todos[0]; if(!u) return null;
+    const l=window.__normLista(u.d.listaPrecios);
+    return {lista:l, categoria:categoriaPara(l, u.d.categoria), motivo:'la misma de '+u.texto(u.d)+(fm(u.d.fecha)?' del '+fm(u.d.fecha):'')};
+  };
+   
+   
+  window.__repreciarLista = function(items, buscar, aplicar, vieja, nueva){
+    const nn = v => { let s=String(v==null?'':v).trim(); if(s.includes(',')) s=s.replace(/\./g,'').replace(',','.'); const r=parseFloat(s); return isFinite(r)?r:0; };
+    let n=0;
+    (items||[]).forEach(it=>{ const p=buscar(it); if(!p) return;
+      const prueba=Object.assign({}, it); aplicar(prueba, p, vieja);
+      const hoy=nn(it.precioContado!=null ? it.precioContado : it.precioUnit);
+      if(!hoy || Math.abs(hoy-nn(prueba.precioUnit))<0.5){ aplicar(it, p, nueva); n++; } });
+    return n;
+  };
+   
   window.__alertSources = window.__alertSources || [];
   window.__refreshAlertas = window.__refreshAlertas || function(){};    
    
@@ -9491,7 +9551,7 @@ function buildFilterTable(cfg){
 
    
   let editing=null;
-  function blankVenta(){ return { fecha:hoyISO, vencimiento:hoyISO, periodo:hoyISO.slice(0,7), tipoComprobante:'Factura A', condIva:'A', puntoVenta:'0010', nroFactura:'', nroInterno:'', cliente:'', cuit:'', categoria:'MAYORISTA', vendedor:'', listaPrecios:window.__listaDefecto.mayorista, domicilioEntrega:'', domicilioFacturacion:'', arca:'', compAsoc:'', items:[{desc:'',codigo:'',cant:1,precioUnit:0,descPct:0,iva:'21'}], descGeneral:0, percepIva:0, percepIibb:0, impInternos:0, intereses:0, notaCliente:'', nota:'', cobros:[], finCuotas:0, finPerfil:'' }; }
+  function blankVenta(){ return { fecha:hoyISO, vencimiento:hoyISO, periodo:hoyISO.slice(0,7), tipoComprobante:'Factura A', condIva:'A', puntoVenta:'0010', nroFactura:'', nroInterno:'', cliente:'', cuit:'', categoria:'MINORISTA', vendedor:'', listaPrecios:window.__listaDefecto.minorista, domicilioEntrega:'', domicilioFacturacion:'', arca:'', compAsoc:'', items:[{desc:'',codigo:'',cant:1,precioUnit:0,descPct:0,iva:'21'}], descGeneral:0, percepIva:0, percepIibb:0, impInternos:0, intereses:0, notaCliente:'', nota:'', cobros:[], finCuotas:0, finPerfil:'' }; }
    
    
    
@@ -9550,8 +9610,49 @@ function buildFilterTable(cfg){
     v.tipoComprobante = v.condIva==='A' ? 'Factura A' : 'Factura B';
     return true;
   }
-  function openForm(v){ _onSaved=null; editing = v ? JSON.parse(JSON.stringify(v)) : blankVenta(); editing.listaPrecios=normLista(editing.listaPrecios); $('vnt-form-title').textContent = v?'Editar Venta':'Nueva Venta'; drawForm(); $('vnt-modal').classList.add('open'); }
+   
+   
+  let _listaAuto=false, _listaMotivo='', _avisoPrecios=true;
+  function openForm(v){ _onSaved=null; _listaAuto=!v; _listaMotivo=''; _avisoPrecios=true;editing = v ? JSON.parse(JSON.stringify(v)) : blankVenta(); editing.listaPrecios=normLista(editing.listaPrecios); $('vnt-form-title').textContent = v?'Editar Venta':'Nueva Venta'; drawForm(); $('vnt-modal').classList.add('open'); }
   function closeForm(){ $('vnt-modal').classList.remove('open'); editing=null; _onSaved=null; }
+  function ponerLista(lista, categoria){
+    const vieja=editing.listaPrecios;
+    editing.listaPrecios=lista; if(categoria) editing.categoria=categoria;
+    if(lista!==vieja) window.__repreciarLista(editing.items, it=>matchProducto(it.desc), aplicarProducto, vieja, lista);
+    if(!finAplicaVta(editing) && num(editing.finCuotas)){ editing.finCuotas=0; editing.finPerfil=''; }
+    reprecioPlan(); sincronizarSinFacturar(editing);
+  }
+  function listaPorCliente(){
+    const sug=window.__listaSugerida ? window.__listaSugerida(editing.cliente) : null;
+    ponerLista(sug?sug.lista:window.__listaDefecto.minorista, sug?sug.categoria:'MINORISTA');
+    _listaMotivo=sug ? 'Lista elegida sola: '+sug.motivo+'.' : '';
+  }
+   
+  function seguirCliente(){
+    const huella=()=>[editing.listaPrecios,editing.categoria,editing.condIva,editing.tipoComprobante].join('|');
+    const antes=huella(); listaPorCliente();
+    if(huella()!==antes) window.__redibujarConFoco(drawForm); else { const m=$('vf-lista-motivo'); if(m) m.textContent=_listaMotivo; }
+  }
+   
+   
+  function preciosDistintosDeHoy(v){
+    if(!v || v._uid) return [];
+    const out=[];
+    (v.items||[]).forEach((it,i)=>{ const p=matchProducto(it.desc); if(!p) return;
+      const hoy=Object.assign({}, it); aplicarProducto(hoy, p, v.listaPrecios);
+      const tiene=num(it.precioContado!=null ? it.precioContado : it.precioUnit);
+      if(num(hoy.precioUnit)>0 && Math.abs(tiene-num(hoy.precioUnit))>=1) out.push({i, desc:it.desc, tiene, hoy:num(hoy.precioUnit)}); });
+    return out;
+  }
+  function drawPrecioAviso(){
+    const box=$('vf-precio-aviso'); if(!box) return;
+    const d=_avisoPrecios ? preciosDistintosDeHoy(editing) : [];
+    if(!d.length){ box.innerHTML=''; return; }
+    box.innerHTML='<div style="border:1px solid #e7b44c;background:#fff8e8;border-radius:8px;padding:8px 10px;font-size:12px;margin-top:8px">⚠️ <b>Precio distinto al de la lista de hoy</b> ('+esc(editing.listaPrecios)+'), sin IVA:<br>'+
+      d.map(x=>'• '+esc(x.desc)+': '+money(x.tiene)+' → hoy '+money(x.hoy)).join('<br>')+
+      '<div style="margin-top:6px"><button type="button" class="cmp-rowbtn" id="vf-precio-hoy">Usar los precios de hoy</button></div></div>';
+    $('vf-precio-hoy').onclick=()=>{ preciosDistintosDeHoy(editing).forEach(x=>{ const it=editing.items[x.i]; aplicarProducto(it, matchProducto(it.desc), editing.listaPrecios); }); reprecioPlan(); drawItems(); drawTotals(); };
+  }
 
    
    
@@ -9593,7 +9694,8 @@ function buildFilterTable(cfg){
          
         field('Dirección de facturación','col2','<input id="vf-domfact" value="'+esc(v.domicilioFacturacion||'')+'" placeholder="Domicilio fiscal — vacío usa el de la ficha del cliente">') +
         field('Dirección de entrega','col2','<input id="vf-doment" value="'+esc(v.domicilioEntrega||'')+'" placeholder="Calle, número, localidad — vacío usa la dirección del cliente">') +
-        field('Lista de precios','','<select id="vf-lista">'+opt(window.__listaOpts(v.listaPrecios),v.listaPrecios)+'</select>') +
+        field('Lista de precios','','<select id="vf-lista">'+opt(window.__listaOpts(v.listaPrecios),v.listaPrecios)+'</select>'+
+          '<div id="vf-lista-motivo" style="font-size:10.5px;margin-top:3px;color:#2f6fb2">'+esc(_listaMotivo)+'</div>') +
          
         (finAplicaVta(v) ? '<div class="cmp-field col2" id="vf-fin-wrap"><label>Forma de pago acordada</label>'+
           '<select id="vf-fin">'+finVtaOpts(v)+'</select>'+
@@ -9622,6 +9724,7 @@ function buildFilterTable(cfg){
       '<div class="tbl-wrap"><table class="cmp-items-tbl"><thead><tr><th style="width:34%">Producto / Servicio</th><th>Cant.</th><th>Precio unit.</th><th>Desc. %</th><th>IVA</th><th>Subtotal</th><th>Total</th><th></th></tr></thead><tbody id="vf-items"></tbody></table></div>'+
       '<button class="cmp-addline" id="vf-addline">+ Agregar ítem</button>'+ datalistProd() +
       '<div style="font-size:11.5px;color:var(--muted);margin-top:6px">Tip: escribí el nombre o código de un producto del catálogo y trae precio (según la lista) e IVA automáticamente.</div>'+
+      '<div id="vf-precio-aviso"></div>'+
       '<div id="vf-disp" style="margin-top:8px"></div>'+
       '<div class="grid2" style="margin-top:14px">'+
         '<div>'+ field('Nota para el cliente','','<textarea id="vf-notacli" rows="2" placeholder="Aparece en la factura...">'+esc(v.notaCliente)+'</textarea>') +
@@ -9686,6 +9789,7 @@ function buildFilterTable(cfg){
     $('vf-cond').addEventListener('change',()=>{ aplicarTipoPorCond($('vf-cond').value); sugerirFiscalVta(false); });
     sugerirFiscalVta(false);    
     $('vf-cli').addEventListener('change',()=>{ const f=clientesConocidos().find(c=>c.nombre===$('vf-cli').value); if(f && !$('vf-cuit').value){ $('vf-cuit').value=f.cuit||''; editing.cuit=f.cuit||''; if(f.cond){$('vf-cond').value=f.cond; editing.condIva=f.cond; aplicarTipoPorCond(f.cond);} sugerirFiscalVta(false); }
+      if(_listaAuto){ editing.cliente=$('vf-cli').value; seguirCliente(); return; }
        
        
       const fx=fichaCliente($('vf-cli').value);
@@ -9697,9 +9801,15 @@ function buildFilterTable(cfg){
         sincronizarSinFacturar(editing); drawForm(); return; }
       if(sincronizarSinFacturar(editing)) drawForm();
     });
-    $('vf-lista').addEventListener('change',()=>{ editing.listaPrecios=$('vf-lista').value; let ch=false; editing.items.forEach(it=>{ const p=matchProducto(it.desc); if(p){ aplicarProducto(it,p,editing.listaPrecios); ch=true; } });
+    $('vf-lista').addEventListener('change',()=>{ _listaAuto=false; _listaMotivo=''; { const m=$('vf-lista-motivo'); if(m) m.textContent=''; }
+      editing.listaPrecios=$('vf-lista').value; let ch=false; editing.items.forEach(it=>{ const p=matchProducto(it.desc); if(p){ aplicarProducto(it,p,editing.listaPrecios); ch=true; } });
        
-      if(ch){ reprecioPlan(); drawItems(); drawTotals(); } });
+      if(ch){ reprecioPlan(); drawItems(); drawTotals(); } else drawPrecioAviso(); });
+     
+    if($('vf-cat')) $('vf-cat').addEventListener('change',()=>{ if(!_listaAuto) return;
+      _listaAuto=false;    
+      const l=window.__listaDeCategoria($('vf-cat').value); if(!l || l===editing.listaPrecios) return;
+      ponerLista(l, $('vf-cat').value); _listaMotivo='Lista elegida sola: por la categoría.'; drawForm(); });
      
     const finV=$('vf-fin');
     if(finV) finV.addEventListener('change',()=>{
@@ -9762,6 +9872,7 @@ function buildFilterTable(cfg){
       (num(editing.intereses)?'<div class="cmp-tot-row"><span>Intereses</span><b>'+money(num(editing.intereses))+'</b></div>':'')+
       '<div class="cmp-tot-row big"><span>Total Venta'+(num(editing.finCuotas)?' ('+num(editing.finCuotas)+' cuotas)':'')+'</span><span>'+money(kk.total)+'</span></div>'+
       (num(editing.finCuotas)?'<div style="font-size:11.5px;color:var(--muted);margin-top:4px">Bruto financiado en <b>'+num(editing.finCuotas)+' cuotas de '+money(kk.total/num(editing.finCuotas))+'</b> (perfil '+esc(PERFIL_LBL(perfilVta(editing)))+'). Se factura y se cobra por VIUMI por este total.</div>':'');
+    if(typeof drawPrecioAviso==='function') drawPrecioAviso();
     drawDisponibilidad();
   }
    
@@ -10794,7 +10905,9 @@ function buildFilterTable(cfg){
       if(doc){ const con=clientesConocidos().find(c=>String(c.cuit||'').replace(/\D/g,'')===doc);
         if(con && con.nombre){ v.cliente=con.nombre; if(con.cond) v.condIva=con.cond; } }
     }catch(e){}
+    { const sug=window.__listaSugerida ? window.__listaSugerida(v.cliente) : null; if(sug){ v.listaPrecios=sug.lista; v.categoria=sug.categoria; } }    
     openForm(v);
+    _avisoPrecios=false; drawPrecioAviso();
     const t=$('vnt-form-title'); if(t) t.textContent='Nueva Venta (desde ARCA)';
   };
    
@@ -10819,13 +10932,26 @@ function buildFilterTable(cfg){
     const notas=[]; if(m2Tot)notas.push('Necesita '+m2Tot.toLocaleString('es-AR')+' m²'); if(lead.lugar)notas.push('Entrega: '+lead.lugar); if(lead.pago)notas.push('Pago: '+lead.pago); if(lead.origen)notas.push('Origen: '+lead.origen);
     v.notaCliente = lead.notaCliente || notas.join(' · ');
     const items=(lead.items&&lead.items.length)? lead.items : [];
-    v.items = items.length ? items.map(li=>{ const it={desc:(li.producto||li.desc||''),codigo:(li.codigo||''),cant:num(li.cantidad||li.cant||1),precioUnit:0,descPct:0,iva:'21'}; const p=matchProducto(li.codigo||it.desc)||matchProducto(it.desc); if(p){ it.desc=p.nombre; aplicarProducto(it,p,v.listaPrecios); } return it; }) : [{desc:'',codigo:'',cant:1,precioUnit:0,descPct:0,iva:'21'}];
+     
+     
+     
+    v.items = items.length ? items.map(li=>{ const it={desc:(li.producto||li.desc||''),codigo:(li.codigo||''),cant:num(li.cantidad||li.cant||1),precioUnit:num(li.precioUnit)||0,descPct:num(li.descPct)||0,iva:li.iva||'21'}; const p=matchProducto(li.codigo||it.desc)||matchProducto(it.desc); if(p){ it.desc=p.nombre; it.codigo=p.codigo||''; if(!(it.precioUnit>0)) aplicarProducto(it,p,v.listaPrecios); } if(it.precioContado==null) it.precioContado=it.precioUnit; return it; }) : [{desc:'',codigo:'',cant:1,precioUnit:0,descPct:0,iva:'21'}];
      
      
      
     const fl = fleteDeOrigen(v.items, lead.zona, lead.palletsFlete, v.listaPrecios, lead.precioFlete);
     if(fl) v.items.push(fl);
     sincronizarSinFacturar(v);    
+     
+     
+    const pr = window.__presupuestoDeLead ? window.__presupuestoDeLead(lead) : null;
+    if(pr && !pr.porNombre && (pr.estado==='borrador'||pr.estado==='enviado')){
+      const doc = window.__presupuestoPorUid ? window.__presupuestoPorUid(pr.uid) : null;
+      const deFicha = calc(v).total;
+      if(doc && !doc.esComparativo && Math.abs(num(pr.total)-deFicha)>=1 &&
+         confirm('Este lead tiene el presupuesto '+pr.numero+' por '+money(pr.total)+' y la ficha del lead da '+money(deFicha)+'.\n\nAceptar: cargar la venta con los precios y renglones del PRESUPUESTO.\nCancelar: usar los de la ficha del lead.'))
+        return window.__ventaDesdePresupuesto(doc, onSaved);
+    }
     openForm(v); _onSaved = (typeof onSaved==='function') ? onSaved : null;    
   };
 
@@ -14018,15 +14144,7 @@ function buildFilterTable(cfg){
   const esSinFacturarPre = (lista, categoria) =>
     /sin factura/i.test(String(lista||'')) || /desc(uento)?\s*10[.,]5/i.test(String(categoria||''));
    
-   
-   
-  const listaDeCategoria = cat => {
-    const c=String(cat||''), sf=/desc(uento)?\s*10[.,]5/i.test(c);
-    const buscar = re => (window.__listasPrecio ? window.__listasPrecio() : []).find(l=>re.test(l)) || '';
-    if(/mayorista/i.test(c)) return buscar(sf ? /mayorista sin factura/i : /mayorista factur/i);
-    if(/minorista/i.test(c)) return buscar(sf ? /minorista sin factura/i : /minorista consumidor final/i);
-    return '';
-  };
+  const listaDeCategoria = cat => window.__listaDeCategoria(cat);
   const ncp=s=>String(s||'').trim().toUpperCase();
    
    
@@ -14394,9 +14512,29 @@ function buildFilterTable(cfg){
 
    
   let editing=null;
-  function blank(){ return { numero:'', fecha:hoyISO, validezDias:num(window.__param('validezPresup',15)), cliente:'', cuit:'', condIva:'A', categoria:'MAYORISTA', vendedor:'', listaPrecios:window.__listaDefecto.mayorista, domicilioEntrega:'', domicilioFacturacion:'', zona:'', palletsFlete:0, finPerfil:'', items:[{desc:'',codigo:'',cant:1,precioUnit:0,descPct:0,iva:'21'}], descGeneral:0, notaCliente:'', nota:'', estado:'borrador' }; }
+  function blank(){ return { numero:'', fecha:hoyISO, validezDias:num(window.__param('validezPresup',15)), cliente:'', cuit:'', condIva:'A', categoria:'MINORISTA', vendedor:'', listaPrecios:window.__listaDefecto.minorista, domicilioEntrega:'', domicilioFacturacion:'', zona:'', palletsFlete:0, finPerfil:'', items:[{desc:'',codigo:'',cant:1,precioUnit:0,descPct:0,iva:'21'}], descGeneral:0, notaCliente:'', nota:'', estado:'borrador' }; }
   let _onSaved=null;    
-  function openForm(p){ _onSaved=null; editing = p?JSON.parse(JSON.stringify(p)):blank(); editing.listaPrecios=normLista(editing.listaPrecios); if(!editing.numero) editing.numero=nextNumero(); if(!editing.items||!editing.items.length)editing.items=[{desc:'',codigo:'',cant:1,precioUnit:0,descPct:0,iva:'21'}];
+   
+   
+  let _listaAuto=false, _listaMotivo='';
+   
+   
+   
+  function ajustarPorLista(){
+    if(editing.zona) aplicarFlete(editing);
+    if(esSinFacturarPre(editing.listaPrecios, editing.categoria)){ editing.condIva='X'; }
+    else if(editing.condIva==='X'){ const f=clientesConocidos().find(c=>c.nombre===editing.cliente);
+      editing.condIva=(f&&f.cond&&f.cond!=='X') ? f.cond : 'A'; }
+  }
+  function listaPorCliente(){
+    const sug=window.__listaSugerida ? window.__listaSugerida(editing.cliente) : null;
+    const lista=sug?sug.lista:window.__listaDefecto.minorista, vieja=editing.listaPrecios;
+    editing.listaPrecios=lista; editing.categoria=sug?sug.categoria:'MINORISTA';
+    if(lista!==vieja) window.__repreciarLista(editing.items, it=>esItemFlete(it)?null:matchProducto(it.desc), aplicarProducto, vieja, lista);
+    ajustarPorLista(); if(!finAplica(editing)) editing.finPerfil=''; reprecioFin();
+    _listaMotivo=sug ? 'Lista elegida sola: '+sug.motivo+'.' : '';
+  }
+  function openForm(p){ _onSaved=null; _listaAuto=!p; _listaMotivo=''; editing = p?JSON.parse(JSON.stringify(p)):blank(); editing.listaPrecios=normLista(editing.listaPrecios); if(!editing.numero) editing.numero=nextNumero(); if(!editing.items||!editing.items.length)editing.items=[{desc:'',codigo:'',cant:1,precioUnit:0,descPct:0,iva:'21'}];
     reprecioFin();    
     $('pre-form-title').textContent=p?'Editar Presupuesto '+(p.numero||''):'Nuevo Presupuesto'; drawForm(); $('pre-modal').classList.add('open'); }
   function closeForm(){ $('pre-modal').classList.remove('open'); editing=null; _onSaved=null; }
@@ -14413,7 +14551,8 @@ function buildFilterTable(cfg){
         field('CUIT / DNI','','<input id="pf-cuit" value="'+esc(p.cuit)+'" placeholder="00-00000000-0"><div id="pf-fiscal-sug" style="font-size:10.5px;margin-top:3px;min-height:13px"></div><div id="pf-padron" style="font-size:10.5px;margin-top:3px"></div>') +
         field('Cond. IVA','','<select id="pf-cond">'+opt(COND_IVA,p.condIva)+'</select><div id="pf-fiscal-tipo" style="font-size:10.5px;margin-top:3px;color:var(--muted)"></div>') +
         field('Categoría','','<select id="pf-cat">'+opt(CATEGORIAS,p.categoria)+'</select>') +
-        field('Lista de precios','','<select id="pf-lista">'+opt(window.__listaOpts(p.listaPrecios),p.listaPrecios)+'</select>') +
+        field('Lista de precios','','<select id="pf-lista">'+opt(window.__listaOpts(p.listaPrecios),p.listaPrecios)+'</select>'+
+          '<div id="pf-lista-motivo" style="font-size:10.5px;margin-top:3px;color:#2f6fb2">'+esc(_listaMotivo)+'</div>') +
         field('Vendedor','','<input id="pf-vend" value="'+esc(p.vendedor)+'" placeholder="Vendedor">') +
          
         field('Dirección de facturación','col2','<input id="pf-domfact" value="'+esc(p.domicilioFacturacion||'')+'" placeholder="Domicilio fiscal — vacío usa el de la ficha del cliente">') +
@@ -14469,24 +14608,19 @@ function buildFilterTable(cfg){
     $('pf-lista').addEventListener('change',()=>setTimeout(pintarTipoPre,0));    
     sugerirFiscalPre(false);
     $('pf-cli').addEventListener('change',()=>{ const f=clientesConocidos().find(c=>c.nombre===$('pf-cli').value); if(f && !$('pf-cuit').value){ $('pf-cuit').value=f.cuit||''; editing.cuit=f.cuit||''; if(f.cond){ $('pf-cond').value=f.cond; editing.condIva=f.cond; } } sugerirFiscalPre(false);
+      if(_listaAuto){ editing.cliente=$('pf-cli').value;
+        const huella=()=>[editing.listaPrecios,editing.categoria,editing.condIva].join('|'), antes=huella(); listaPorCliente();
+        if(huella()!==antes) window.__redibujarConFoco(drawForm); else { const m=$('pf-lista-motivo'); if(m) m.textContent=_listaMotivo; }
+        return; }
        
        
       const lc=window.__listaDeCliente ? window.__listaDeCliente($('pf-cli').value) : '';
       const sel=$('pf-lista');
       if(lc && sel && lc!==editing.listaPrecios){ if(![...sel.options].some(o=>o.value===lc)) sel.add(new Option(lc,lc)); sel.value=lc; if(sel.__repintar) sel.__repintar(); sel.dispatchEvent(new Event('change',{bubbles:true})); } });
-    $('pf-lista').addEventListener('change',()=>{ editing.listaPrecios=$('pf-lista').value; let ch=false; editing.items.forEach(it=>{ const pr=matchProducto(it.desc); if(pr){ aplicarProducto(it,pr,editing.listaPrecios); ch=true; } }); if(editing.zona) aplicarFlete(editing); if(ch||editing.zona){ drawItems(); drawTotals(); }
-       
-       
-       
-      if(esSinFacturarPre(editing.listaPrecios, editing.categoria)){ editing.condIva='X'; const s=$('pf-cond'); if(s) s.value='X'; }
-      else if(editing.condIva==='X'){
-         
-         
-         
-        const f=clientesConocidos().find(c=>c.nombre===editing.cliente);
-        const cond=(f&&f.cond&&f.cond!=='X') ? f.cond : 'A';
-        editing.condIva=cond; const s=$('pf-cond'); if(s) s.value=cond;
-      }
+    $('pf-lista').addEventListener('change',()=>{ _listaAuto=false; _listaMotivo=''; { const m=$('pf-lista-motivo'); if(m) m.textContent=''; }
+      editing.listaPrecios=$('pf-lista').value; let ch=false; editing.items.forEach(it=>{ const pr=matchProducto(it.desc); if(pr){ aplicarProducto(it,pr,editing.listaPrecios); ch=true; } });
+      ajustarPorLista(); { const s=$('pf-cond'); if(s) s.value=editing.condIva; }
+      if(ch||editing.zona){ drawItems(); drawTotals(); }
       sincFinWrap();    
     });
      
@@ -14494,6 +14628,7 @@ function buildFilterTable(cfg){
      
      
     if($('pf-cat')) $('pf-cat').addEventListener('change',()=>{
+      _listaAuto=false;
       editing.categoria=$('pf-cat').value;
       const l=listaDeCategoria(editing.categoria);
       if(!l || l===editing.listaPrecios) return;
@@ -14844,6 +14979,7 @@ function buildFilterTable(cfg){
    
    
   window.__presupuestoPorUid = uid => (uid && DB.presupuestos.find(p=>p._uid===uid)) || null;
+  window.__presupuestosTodos = ()=> (DB.presupuestos||[]).slice();    
    
    
    
@@ -14935,15 +15071,15 @@ function buildFilterTable(cfg){
    
   let compCtx={};
   function compListasOpts(sel){ return (window.__listasPrecio?window.__listasPrecio():[]).map(l=>'<option value="'+esc(l)+'"'+(l===sel?' selected':'')+'>'+esc(l)+'</option>').join(''); }
-  function compListaDefecto(cat){ return listaDeCategoria(cat) || (cat==='MINORISTA' ? window.__listaDefecto.minorista : window.__listaDefecto.mayorista); }
+  function compListaDefecto(cat){ return listaDeCategoria(cat) || (cat==='MAYORISTA' ? window.__listaDefecto.mayorista : window.__listaDefecto.minorista); }
   function openComparativoModal(defaults){
     const d=defaults||{};
-    compCtx={ leadUid:d.leadUid||'', cuit:d.cuit||'', condIva:d.condIva||'', domicilioFacturacion:d.domicilioFacturacion||'', domicilioEntrega:d.domicilioEntrega||'', onSaved:(typeof d.onSaved==='function')?d.onSaved:null, editUid:d.editUid||'' };
+    compCtx={ leadUid:d.leadUid||'', cuit:d.cuit||'', condIva:d.condIva||'', domicilioFacturacion:d.domicilioFacturacion||'', domicilioEntrega:d.domicilioEntrega||'', onSaved:(typeof d.onSaved==='function')?d.onSaved:null, editUid:d.editUid||'', libre:!d.listaPrecios && !d.categoria && !d.editUid };
     const cont=$('pre-comp-modelos'); if(!cont)return;
     cont.innerHTML = MODELOS_COMP.map((m,i)=>'<label style="display:flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" data-comp-mod="'+i+'" value="'+esc(m.codigo)+'"> '+esc(m.nombre)+'</label>').join('');
     $('pre-comp-cliente').value=d.cliente||'';
     $('pre-comp-m2').value=d.m2||'100';
-    $('pre-comp-categoria').value=/minorista/i.test(d.categoria||'')?'MINORISTA':'MAYORISTA';
+    $('pre-comp-categoria').value=/mayorista/i.test(d.categoria||'')?'MAYORISTA':'MINORISTA';
      
     $('pre-comp-lista').innerHTML=compListasOpts(d.listaPrecios ? normLista(d.listaPrecios) : compListaDefecto($('pre-comp-categoria').value));
     $('pre-comp-zona').value=d.zona||'capital';
@@ -15157,7 +15293,12 @@ function buildFilterTable(cfg){
   $('pre-comp-cerrar').onclick=closeComparativoModal;
   $('pre-comp-cancel').onclick=closeComparativoModal;
   $('pre-comp-generar').onclick=generarComparativo;
-  $('pre-comp-categoria').addEventListener('change', ()=>{ $('pre-comp-lista').innerHTML=compListasOpts(compListaDefecto($('pre-comp-categoria').value)); sincFinComparativo(); });
+  $('pre-comp-categoria').addEventListener('change', ()=>{ compCtx.libre=false; $('pre-comp-lista').innerHTML=compListasOpts(compListaDefecto($('pre-comp-categoria').value)); sincFinComparativo(); });
+   
+  $('pre-comp-cliente').addEventListener('change', ()=>{ if(!compCtx.libre) return;
+    const s=window.__listaSugerida ? window.__listaSugerida($('pre-comp-cliente').value) : null;
+    $('pre-comp-categoria').value=(s && /mayorista/i.test(s.categoria)) ? 'MAYORISTA' : 'MINORISTA';
+    $('pre-comp-lista').innerHTML=compListasOpts(s ? s.lista : window.__listaDefecto.minorista); sincFinComparativo(); });
   $('pre-comp-lista').addEventListener('change', sincFinComparativo);
   $('pre-comp-adic-add').onclick=()=>{ compAdic.push({codigo:'',ml:'',cant:''}); drawCompAdic(); };
   $('pre-cerrar').onclick=closeForm;
@@ -16429,6 +16570,7 @@ function buildFilterTable(cfg){
       .sort((a,b)=>String(b.fecha||'').localeCompare(String(a.fecha||'')));
   }
   window.__leadPorUid=uid=>(uid && (DB.leads||[]).find(l=>l._uid===uid)) || null;
+  window.__leadsTodos=()=>(DB.leads||[]).slice();    
   window.__leadsCandidatos=(cliente,fecha)=>leadsCandidatos(DB.leads, cliente, fecha);
   const totalVenta=v=>{ try{ return num(window.__ventaCalc(v).total); }catch(e){ return num(v&&v.total); } };
    
@@ -17103,7 +17245,18 @@ function buildFilterTable(cfg){
    
   let editing=null, estadoAlAbrir=null;
   function blank(){ return { fecha:hoyISO, cliente:'', telefono:'', email:'', cuit:'', condIva:'A', categoria:'MINORISTA', listaPrecios:window.__listaDefecto.minorista, origen:'', pago:'A confirmar', lugar:'', domicilioFacturacion:'', zona:'', palletsFlete:0, precioFlete:0, estado:'nuevo', monto:0, m2:0, items:[{producto:'',cantidad:1,precioUnit:0,descPct:0,iva:'21'}], seguimiento:[], nota:'', proximoSeguimiento:'', contactado:false }; }
-  function openForm(l){ editing = l?JSON.parse(JSON.stringify(l)):blank(); estadoAlAbrir = l ? (l.estado||'nuevo') : null; editing.listaPrecios=normLista(editing.listaPrecios); if(!editing.items||!editing.items.length)editing.items=[{producto:'',cantidad:1,precioUnit:0,descPct:0,iva:'21'}]; if(!editing.seguimiento)editing.seguimiento=[]; $('crm-form-title').textContent=l?'Editar Lead':'Nuevo Lead'; drawForm(); $('crm-modal').classList.add('open'); }
+  let _listaAuto=false, _listaMotivo='';    
+  function ponerLista(lista, categoria){
+    const vieja=editing.listaPrecios;
+    editing.listaPrecios=lista; if(categoria) editing.categoria=categoria;
+    if(lista!==vieja) window.__repreciarLista(editing.items, it=>matchProd(it.producto), aplicarProducto, vieja, lista);
+  }
+  function listaPorCliente(){
+    const sug=window.__listaSugerida ? window.__listaSugerida(editing.cliente) : null;
+    ponerLista(sug?sug.lista:window.__listaDefecto.minorista, sug?sug.categoria:'MINORISTA');
+    _listaMotivo=sug ? 'Lista elegida sola: '+sug.motivo+'.' : '';
+  }
+  function openForm(l){ _listaAuto=!l; _listaMotivo=''; editing = l?JSON.parse(JSON.stringify(l)):blank(); estadoAlAbrir = l ? (l.estado||'nuevo') : null; editing.listaPrecios=normLista(editing.listaPrecios); if(!editing.items||!editing.items.length)editing.items=[{producto:'',cantidad:1,precioUnit:0,descPct:0,iva:'21'}]; if(!editing.seguimiento)editing.seguimiento=[]; $('crm-form-title').textContent=l?'Editar Lead':'Nuevo Lead'; drawForm(); $('crm-modal').classList.add('open'); }
   function closeForm(){ $('crm-modal').classList.remove('open'); editing=null; }
   function fld(label,cls,inner){ return '<div class="cmp-field '+(cls||'')+'"><label>'+label+'</label>'+inner+'</div>'; }
   function opt(arr,sel){ return arr.map(o=>'<option value="'+esc(o)+'"'+(String(sel)===String(o)?' selected':'')+'>'+esc(o)+'</option>').join(''); }
@@ -17123,7 +17276,8 @@ function buildFilterTable(cfg){
         fld('Forma de pago','','<select id="cf-pago">'+opt(PAGOS,l.pago)+'</select>') +
         fld('Monto estimado $','','<input id="cf-monto" value="'+l.monto+'">') +
         fld('Categoría','','<select id="cf-cat">'+opt(CATS,l.categoria)+'</select>') +
-        fld('Lista de precios','','<select id="cf-lista">'+opt(window.__listaOpts(l.listaPrecios),l.listaPrecios)+'</select>') +
+        fld('Lista de precios','','<select id="cf-lista">'+opt(window.__listaOpts(l.listaPrecios),l.listaPrecios)+'</select>'+
+          '<div id="cf-lista-motivo" style="font-size:10.5px;margin-top:3px;color:#2f6fb2">'+esc(_listaMotivo)+'</div>') +
         fld('CUIT / DNI','','<input id="cf-cuit" value="'+esc(l.cuit)+'"><div id="cf-fiscal-sug" style="font-size:10.5px;margin-top:3px;min-height:13px"></div><div id="cf-padron" style="font-size:10.5px;margin-top:3px"></div>') +
         fld('Cond. IVA','','<select id="cf-cond">'+opt(['A','B','C','M','X'],l.condIva)+'</select><div id="cf-fiscal-tipo" style="font-size:10.5px;margin-top:3px;color:var(--muted)"></div>') +
       '</div>'+
@@ -17176,11 +17330,19 @@ function buildFilterTable(cfg){
      
      
      
-    if($('cf-lista')) $('cf-lista').addEventListener('change',()=>{
+    if($('cf-lista')) $('cf-lista').addEventListener('change',()=>{ _listaAuto=false; _listaMotivo=''; { const m=$('cf-lista-motivo'); if(m) m.textContent=''; }
       editing.listaPrecios=$('cf-lista').value;
       editing.items.forEach(it=>{ const p=matchProd(it.producto); if(p) aplicarProducto(it,p,editing.listaPrecios); });
       drawItems();    
     });
+    $('cf-cli').addEventListener('change',()=>{ if(!_listaAuto) return; editing.cliente=$('cf-cli').value;
+      const huella=()=>editing.listaPrecios+'|'+editing.categoria, antes=huella(); listaPorCliente();
+      if(huella()!==antes) window.__redibujarConFoco(drawForm); else { const m=$('cf-lista-motivo'); if(m) m.textContent=_listaMotivo; } });
+    if($('cf-cat')) $('cf-cat').addEventListener('change',()=>{ if(!_listaAuto) return;
+      _listaAuto=false;    
+      editing.categoria=$('cf-cat').value;
+      const lc=window.__listaDeCategoria(editing.categoria); if(!lc || lc===editing.listaPrecios) return;
+      ponerLista(lc); _listaMotivo='Lista elegida sola: por la categoría.'; drawForm(); });
     $('cf-addline').onclick=()=>{ editing.items.push({producto:'',cantidad:1,precioUnit:0,descPct:0,iva:'21'}); drawItems(); };
     $('cf-addnota').onclick=()=>{
       const texto=$('cf-nuevanota').value.trim();
