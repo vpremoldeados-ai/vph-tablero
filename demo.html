@@ -3659,6 +3659,20 @@ window.__margenSeguridad = function(venta, pe){
   if(!(pe>0) || !(venta>=0)) return null;
   return { monto: venta-pe, pct: venta>0 ? (venta-pe)/venta : null };
 };
+ 
+ 
+window.__apalancamiento = function(contrib, resultado){
+  if(!(contrib>0) || !(resultado>0)) return null;
+  return { veces: contrib/resultado, caida: resultado/contrib };
+};
+window.__textoApalancamiento = function(a){
+  if(!a) return '—';
+  return a.veces>20 ? 'más de 20×' : a.veces.toLocaleString('es-AR',{minimumFractionDigits:1,maximumFractionDigits:1})+'×';
+};
+window.__fraseApalancamiento = function(a){
+  if(!a) return 'Sin ganancia no se calcula';
+  return 'Si la venta sube o baja 10%, el resultado cambia '+(a.veces>20?'más de 200':Math.round(a.veces*10))+'%. Se pierde la ganancia si la venta cae '+Math.round(a.caida*100)+'%';
+};
 window.__textoSeguridad = function(s){
   if(!s) return '—';
   return (s.monto>=0?'+':'−')+'$ '+Math.round(Math.abs(s.monto)).toLocaleString('es-AR')+(s.pct!=null?' ('+Math.round(s.pct*100)+'%)':'');
@@ -3790,6 +3804,7 @@ window.__pintarPE = function(){
 };
  
 function bloqueSeguridad(pe, fijosPE, margen, v, proyeccion){
+  const apa = window.__apalancamiento(proyeccion*margen, proyeccion*margen - fijosPE);
   const seg = window.__margenSeguridad(proyeccion, pe);
   const fin = window.__peFinRef ? window.__peFinRef() : null;
   const peFin = fin ? window.__peFinanciero(fijosPE, fin.ref, margen) : null;
@@ -3799,6 +3814,7 @@ function bloqueSeguridad(pe, fijosPE, margen, v, proyeccion){
   const segAnt = ant ? window.__margenSeguridad(ant.netoVendido, ant.pe) : null;
   let h = '<div class="kpis" style="margin-top:12px;margin-bottom:0">' +
     kpi('Margen de seguridad (proyectado)', window.__textoSeguridad(seg), 'Cuánto puede caer la venta proyectada antes de perder', seg && seg.monto>=0 ? 'good' : 'bad') +
+    kpi('Apalancamiento operativo (proyectado)', window.__textoApalancamiento(apa), window.__fraseApalancamiento(apa), !apa ? 'bad' : (apa.veces>4 ? 'warn' : 'good')) +
     (segAnt ? kpi('Margen de seguridad ' + ant.mes, window.__textoSeguridad(segAnt), 'Mes cerrado: vendido ' + fmt$(ant.netoVendido) + ' contra equilibrio ' + fmt$(Math.round(ant.pe)), segAnt.monto>=0 ? 'good' : 'bad') : '') +
     (peFin ? kpi('Equilibrio financiero', fmt$(Math.round(peFin)), 'Cubre fijos + ' + fmt$(Math.round(fin.ref)) + ' por mes de salidas que no son costo', proyeccion>=peFin ? 'good' : 'warn') +
              kpi('Seguridad financiera (proyectada)', window.__textoSeguridad(window.__margenSeguridad(proyeccion, peFin)), v>=peFin ? 'Ya cubierto con lo vendido' : 'Faltan vender ' + fmt$(Math.round(peFin-v)), proyeccion>=peFin ? 'good' : 'bad') : '') +
@@ -4608,6 +4624,9 @@ window.__pintarResultado = function(){
       h+=fila('<b>Punto de equilibrio financiero del mes</b> (suma lo que salió y no es costo: '+fmt$(Math.round(m.salidasFin))+')', '<b>'+fmt$(Math.round(m.peFin))+'</b>');
       h+=fila('margen de seguridad financiero', window.__textoSeguridad(window.__margenSeguridad(m.netoVendido,m.peFin)), '', 1);
     }
+    const apa=window.__apalancamiento(m.contribucion, m.resultado);
+    h+=fila('<b>Apalancamiento operativo</b> (contribución ÷ resultado)', '<b>'+window.__textoApalancamiento(apa)+'</b>');
+    h+=fila(window.__fraseApalancamiento(apa), '', '', 1);
   }
   cont.innerHTML=h;
 
@@ -4634,10 +4653,11 @@ window.__pintarResultado = function(){
 
    
   document.getElementById('tabla-resultado-meses').innerHTML =
-    '<tr><th>Mes</th><th class="num">Ventas netas</th><th class="num">Contrib.</th><th class="num">%</th><th class="num">Fijos</th><th class="num">Resultado</th></tr>' +
+    '<tr><th>Mes</th><th class="num">Ventas netas</th><th class="num">Contrib.</th><th class="num">%</th><th class="num">Fijos</th><th class="num">Resultado</th><th class="num" title="Apalancamiento operativo">Apalanc.</th></tr>' +
     R.map(x=>'<tr><td><b>'+x.mes+'</b></td><td class="num">'+fmt$(x.netoVendido)+'</td><td class="num">'+fmt$(x.contribucion)+'</td>'+
       '<td class="num">'+(x.revisar?'<span title="Datos para revisar" style="color:var(--amber)">⚠️</span>':(x.margenPct!=null?(x.margenPct*100).toFixed(0)+'%':'—'))+'</td><td class="num">'+fmt$(x.fijos)+'</td>'+
-      '<td class="num" style="color:'+(x.resultado>0?'var(--green)':'var(--red)')+'"><b>'+(x.resultado>0?'+':'')+fmt$(x.resultado)+'</b></td></tr>').join('');
+      '<td class="num" style="color:'+(x.resultado>0?'var(--green)':'var(--red)')+'"><b>'+(x.resultado>0?'+':'')+fmt$(x.resultado)+'</b></td>'+
+      '<td class="num">'+(x.revisar?'—':window.__textoApalancamiento(window.__apalancamiento(x.contribucion,x.resultado)))+'</td></tr>').join('');
   window.__ordenable('tabla-resultado-meses');
 
   const el=document.getElementById('chResultado');
