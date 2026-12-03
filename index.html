@@ -7993,7 +7993,10 @@ function buildFilterTable(cfg){
     return (window.__cajaCuentas?window.__cajaCuentas():[]).find(x=>String(x).trim().toLowerCase()===q) || ''; };
   // Neto que realmente entra a la cuenta. Nunca negativo: si los descuentos superan al bruto hay un
   // error de carga, y es mejor mostrar 0 que un ingreso negativo que ensucie la caja.
-  const netoPlataforma = c => Math.max(0, num(c.monto) - num(c.arancel) - num(c.ivaArancel) - num(c.costoFin) - num(c.retenciones));
+  // `netoReal` = lo que de verdad entró al banco (se guarda al vincular una acreditación cargada a mano en
+  // Caja): manda sobre la estimación, pero solo mientras el cobro siga acreditado.
+  const netoPlataforma = c => (c.acreditado && num(c.netoReal)>0) ? num(c.netoReal)
+    : Math.max(0, num(c.monto) - num(c.arancel) - num(c.ivaArancel) - num(c.costoFin) - num(c.retenciones));
   window.__esPlataformaCobro = esPlataforma;
   window.__netoPlataforma = netoPlataforma;
   const esCheque = m => /cheq/i.test(String(m||''));   // cualquier variante → se sincroniza con el módulo Cheques
@@ -9822,7 +9825,15 @@ function buildFilterTable(cfg){
         // y el costo de las cuotas (15-23%) lo pagó VPH. Si la venta no tiene plan de cuotas elegido, preguntar.
         // Solo al registrar un cobro NUEVO (editar uno viejo no vuelve a preguntar).
         if(!prev && finAplicaVta(v) && !num(v.finCuotas) &&
-           !confirm('⚠️ Este cobro es por VIUMI y la venta NO tiene plan de cuotas elegido: los precios quedaron al de CONTADO.\n\nSi el cliente pagó en CUOTAS, el costo de la financiación lo estaría pagando VPH. En ese caso tocá Cancelar, abrí la venta (✏️), elegí en "Forma de pago acordada" el plan de cuotas, guardá y cobrá por el total nuevo.\n\nSi pagó en 1 pago (débito o crédito sin cuotas), Aceptar.\n\n¿Registrar el cobro igual?')) return; }
+           !confirm('⚠️ Este cobro es por VIUMI y la venta NO tiene plan de cuotas elegido: los precios quedaron al de CONTADO.\n\nSi el cliente pagó en CUOTAS, el costo de la financiación lo estaría pagando VPH. En ese caso tocá Cancelar, abrí la venta (✏️), elegí en "Forma de pago acordada" el plan de cuotas, guardá y cobrá por el total nuevo.\n\nSi pagó en 1 pago (débito o crédito sin cuotas), Aceptar.\n\n¿Registrar el cobro igual?')) return;
+        // Editar el cobro no tiene que perder el importe REAL acreditado ni la hora en que se marcó. Si se
+        // cambian los importes de la liquidación, mandan los nuevos y el real se descarta.
+        if(rec.acreditado){
+          if(prev && prev.acreditado){ if(prev.acredTs) rec.acredTs=prev.acredTs;
+            if(num(prev.netoReal)>0 && ['monto','arancel','ivaArancel','costoFin','retenciones'].every(f=>Math.abs(num(prev[f])-num(rec[f]))<0.005)) rec.netoReal=prev.netoReal; }
+          else { const a=new Date(); rec.acredTs=isoDe(a)+'T'+a.toTimeString().slice(0,8); }
+        }
+      }
       else if(esRetencion(rec.medio)){
         // Sin cuenta A PROPÓSITO: no entró plata a ningún banco. Guardar una descuadraría el detalle
         // por cuenta de Caja con un ingreso que nunca existió.
@@ -11599,7 +11610,8 @@ function buildFilterTable(cfg){
       if(esPlataformaCobro(c.medio)){
         if(!c.acreditado) return;
         const fa=String(c.fechaAcreditacion||c.fecha||'').slice(0,10), neto=netoPlat(c);
-        if(fa && fa>desde && fa<=hoyISO && neto>0) M.push({fecha:fa, signo:1, monto:neto, concepto:'Acreditación '+(c.medio||'plataforma')+' · '+(v.cliente||'—'), tipo:'cobro', cuenta:c.cuenta||''});
+        // El MISMO día del saldo declarado cuenta si se marcó acreditado DESPUÉS de declararlo (acredTs).
+        if(fa && (fa>desde || (fa===desde && _anMs>0 && c.acredTs && new Date(c.acredTs).getTime()>_anMs)) && fa<=hoyISO && neto>0) M.push({fecha:fa, signo:1, monto:neto, concepto:'Acreditación '+(c.medio||'plataforma')+' · '+(v.cliente||'—'), tipo:'cobro', cuenta:c.cuenta||''});
         return; }
       const f=String(c.fecha||'').slice(0,10);
       if(f && (f>desde || (f===desde && _despues(c.id))) && f<=hoyISO && num(c.monto)>0) M.push({fecha:f, signo:1, monto:num(c.monto), concepto:'Cobro · '+(v.cliente||'—'), tipo:'cobro', cuenta:c.cuenta||''}); }); });
@@ -12040,9 +12052,88 @@ function buildFilterTable(cfg){
         c.FS.setDoc(c.FS.doc(c.db,'vph_cheques',uid), {estado:'cobrado', fechaMov:fecha, movTs:new Date().toISOString(), cuenta}, {merge:true}).catch(e=>alert('No se guardó: '+e.message));
       });
   }
+  // ---------- 🔗 ACREDITACIÓN CARGADA A MANO (03/12, pedido de Marcelo) ----------
+  // La plata de VIUMI / Argenpay ya está en el cobro de la venta: si además se carga un ingreso a mano,
+  // queda DOS veces (una en el disponible y otra como "a acreditarse"). Vincular las une: el cobro queda
+  // acreditado con la fecha, la cuenta, la hora y el importe REAL del ingreso, y el manual se borra, todo
+  // en una sola transacción. Así hay un solo registro y el disponible cuenta esa plata una vez.
+  function candidatosAcreditacion(mov, listaVentas){
+    if(!mov || num(mov.signo)<0 || num(mov.monto)<=0 || mov.origen==='traspaso') return [];
+    const M=num(mov.monto), porNombre=/viumi|argenpay|acredit/i.test(String(mov.concepto||''));
+    const dia=f=>new Date(String(f).slice(0,10)+'T12:00:00').getTime();
+    const C=[];
+    (listaVentas||[]).forEach(v=>(v.cobros||[]).forEach(c=>{
+      if(!esPlataformaCobro(c.medio) || !c.id) return;
+      const neto=netoPlat(c), dif=Math.abs(neto-M), cerca=dif<=Math.max(2, M*0.05);
+      const fa=String(c.fechaAcreditacion||c.fecha||'').slice(0,10);
+      // Uno ya acreditado solo es sospechoso de duplicado si coincide en importe Y en la semana.
+      if(c.acreditado){ if(!cerca || !fa || Math.abs(dia(fa)-dia(mov.fecha))>7*864e5) return; }
+      else if(!cerca && !porNombre) return;
+      C.push({ventaUid:v._uid, cobroId:c.id, cliente:v.cliente||'—', fecha:String(c.fecha||'').slice(0,10), fechaAcred:fa, bruto:num(c.monto), neto, dif, cerca, ya:!!c.acreditado});
+    }));
+    return C.sort((a,b)=>a.dif-b.dif);
+  }
+  // Si el banco acreditó varios cobros juntos, el importe real se reparte según el neto de cada uno
+  // (el último absorbe los centavos para que sume exacto).
+  function repartirReal(monto, sel){
+    const tot=sel.reduce((s,x)=>s+num(x.neto),0); let usado=0;
+    return sel.map((x,i)=>{ const p=Math.round((i===sel.length-1 ? monto-usado : (tot>0?monto*num(x.neto)/tot:monto/sel.length))*100)/100; usado+=p; return p; });
+  }
+  async function vincularAcreditacion(mov, sel){
+    const c=fb(); if(!c||!c.db) throw new Error('iniciá sesión');
+    const partes=repartirReal(num(mov.monto), sel), porVenta={};
+    sel.forEach((s,i)=>{ (porVenta[s.ventaUid]=porVenta[s.ventaUid]||[]).push({id:s.cobroId, real:partes[i]}); });
+    await c.FS.runTransaction(c.db, async tx=>{
+      const leidas=[];
+      for(const vu of Object.keys(porVenta)){ const ref=c.FS.doc(c.db,'vph_ventas',vu); const s=await tx.get(ref); if(!s.exists()) throw new Error('la venta ya no existe'); leidas.push({ref, s, ps:porVenta[vu]}); }
+      let movRef=null;
+      if(mov._uid){ movRef=c.FS.doc(c.db,COL,mov._uid); const sm=await tx.get(movRef); if(!sm.exists()) throw new Error('el movimiento manual ya no está'); }
+      leidas.forEach(l=>{ const cobros=(l.s.data().cobros||[]).map(k=>({...k}));
+        l.ps.forEach(p=>{ const i=cobros.findIndex(k=>k.id===p.id); if(i<0) throw new Error('el cobro ya no está');
+          Object.assign(cobros[i], {acreditado:true, fechaAcreditacion:String(mov.fecha).slice(0,10), cuenta:mov.cuenta||cobros[i].cuenta||'', netoReal:p.real, acredTs:mov.ts||''}); });
+        tx.update(l.ref, {cobros}); });
+      if(movRef) tx.delete(movRef);
+    });
+  }
+  // `mov` es un ingreso ya guardado (con _uid) o el que se está por guardar; en ese caso `guardarSuelto`
+  // permite cargarlo igual si en realidad es otra plata.
+  function abrirVincularAcred(mov, guardarSuelto){
+    const C=candidatosAcreditacion(mov, ventas); if(!C.length) return;
+    editing={tipo:'acred'};
+    $('caj-form-title').textContent='🔗 ¿Esta plata es una acreditación de VIUMI?';
+    $('caj-form').innerHTML=
+      '<p class="note" style="margin-top:0">Ingreso de <b>'+money(num(mov.monto))+'</b> el '+fmtFecha(mov.fecha)+(mov.cuenta?' en '+esc(mov.cuenta):'')+'. Tildá el cobro (o los cobros) que acreditó el banco. '+
+        'Quedan <b>acreditados con este importe real</b> y '+(mov._uid?'el movimiento manual se <b>borra</b>':'<b>no</b> se carga el movimiento manual')+': la plata queda contada una sola vez.</p>'+
+      C.map((x,i)=>'<label style="display:flex;gap:9px;align-items:flex-start;border:1px solid var(--line,#ddd);border-radius:8px;padding:9px 11px;margin-bottom:7px;cursor:pointer">'+
+        '<input type="checkbox" id="caj-ac-'+i+'"'+(i===0&&x.cerca?' checked':'')+' style="margin-top:3px">'+
+        '<span><b>'+esc(x.cliente)+'</b> · cobro del '+fmtFecha(x.fecha)+' por '+money(x.bruto)+'<br><span style="font-size:12px;color:'+(x.ya?'var(--amber)':'var(--muted)')+'">'+
+        (x.ya?'⚠️ Ya figura acreditado el '+fmtFecha(x.fechaAcred)+' (neto '+money(x.neto)+'): está DUPLICADO':'Pendiente de acreditar · neto estimado '+money(x.neto)+' para el '+fmtFecha(x.fechaAcred))+'</span></span></label>').join('')+
+      '<div id="caj-ac-info" class="note"></div>'+
+      '<div class="cmp-form-foot"><button class="cmp-btn" id="caj-ac-cancel">Cancelar</button>'+
+        (guardarSuelto?'<button class="cmp-btn" id="caj-ac-suelto">No, es otra plata: guardar igual</button>':'')+
+        '<button class="cmp-btn cmp-btn-primary" id="caj-ac-ok">Vincular</button></div>';
+    const elegidos=()=>C.filter((x,i)=>$('caj-ac-'+i).checked);
+    const info=()=>{ const s=elegidos(), est=s.reduce((a,x)=>a+x.neto,0), d=num(mov.monto)-est;
+      $('caj-ac-info').innerHTML = !s.length ? 'Tildá al menos un cobro.'
+        : 'Neto estimado '+money(est)+' · entró '+money(num(mov.monto))+' · diferencia '+money(d)+(Math.abs(d)>Math.max(2,est*0.05)?' <b style="color:var(--red)">⚠️ Difiere mucho: revisá que sea el cobro correcto.</b>':''); };
+    C.forEach((x,i)=>$('caj-ac-'+i).addEventListener('change',info)); info();
+    $('caj-ac-cancel').onclick=cerrar;
+    if(guardarSuelto) $('caj-ac-suelto').onclick=()=>guardarSuelto();
+    $('caj-ac-ok').onclick=async ()=>{ const s=elegidos(); if(!s.length){ alert('Tildá al menos un cobro.'); return; }
+      if(num(mov.monto)>s.reduce((a,x)=>a+x.bruto,0)+1){ alert('Entró más plata que la que se cobró en lo tildado. Si el banco acreditó varios cobros juntos, tildalos todos.'); return; }
+      const b=$('caj-ac-ok'); b.disabled=true;
+      try{ await vincularAcreditacion(mov, s); cerrar(); }
+      catch(e){ b.disabled=false; alert('No se guardó: '+e.message); } };
+    $('caj-modal').classList.add('open');
+  }
   function abrirAcreditacion(it){
     if(!it) return;
     if(!it.viCobro){ alert('Este cobro es viejo y no se puede marcar desde acá: abrí la venta en Ventas y tildá «acreditado».'); return; }
+    // Si esta plata ya se cargó a mano, marcarla con ✅ la contaría dos veces: ofrecer vincularla.
+    const d=disponibleHoy();
+    const yaCargado=((d&&d.movs)||[]).filter(m=>m.tipo==='manual').map(m=>caja.movs.find(x=>x._uid===m.uid))
+      .find(m=>m && candidatosAcreditacion(m, ventas).some(x=>x.cobroId===it.viCobro && x.cerca));
+    if(yaCargado && confirm('Ya hay un ingreso cargado a mano de '+money(num(yaCargado.monto))+' el '+fmtFecha(yaCargado.fecha)+' («'+(yaCargado.concepto||'')+'»).\n\n¿Es esta misma plata?\n\nAceptar = vincularlos (se cuenta una sola vez)\nCancelar = es otra plata, marcar la acreditación aparte')){ abrirVincularAcred(yaCargado); return; }
     formCobroDH('Acreditación de '+it.quien,
       esc(it.det)+': <b>'+money(it.saldo)+'</b> neto. Queda marcado como <b>acreditado</b> en la venta y suma a la cuenta.',
       it.cuentaDe,
@@ -12055,7 +12146,7 @@ function buildFilterTable(cfg){
             const cobros=(s.data().cobros||[]).map(k=>({...k})); const i=cobros.findIndex(k=>k.id===it.viCobro);
             if(i<0) throw new Error('el cobro ya no está');
             if(cobros[i].acreditado) return;
-            cobros[i].acreditado=true; cobros[i].fechaAcreditacion=fecha; cobros[i].cuenta=cuenta;
+            cobros[i].acreditado=true; cobros[i].fechaAcreditacion=fecha; cobros[i].cuenta=cuenta; cobros[i].acredTs=hoyISO+'T'+new Date().toTimeString().slice(0,8);
             tx.update(ref, {cobros}); });
         }catch(e){ alert('No se guardó: '+e.message); }
       });
@@ -12150,11 +12241,16 @@ function buildFilterTable(cfg){
     $('caj-mov-asof').textContent='Desde el saldo declarado el '+fmtFecha(d.desde)+' · '+d.movs.length+' movimiento'+(d.movs.length!==1?'s':'');
     let mh='<tr><th>Fecha</th><th>Concepto</th><th class="num">Entra</th><th class="num">Sale</th></tr>';
     if(!d.movs.length) mh+='<tr><td colspan="4" style="text-align:center;color:var(--muted);padding:16px">Sin movimientos desde el último saldo declarado.</td></tr>';
-    d.movs.forEach(m=>{ mh+='<tr><td data-label="Fecha">'+fmtFecha(m.fecha)+'</td><td data-label="Concepto">'+esc(m.concepto)+(m.tipo==='manual'?' <button class="cmp-rowbtn" data-delmov="'+m.uid+'" title="Eliminar este movimiento manual">✕</button>':'')+'</td>'+
+    const btnAcred=m=>{ if(m.tipo!=='manual' || m.signo<0) return '';
+      const C=candidatosAcreditacion(caja.movs.find(x=>x._uid===m.uid), ventas); if(!C.length) return '';
+      const dup=C[0].ya && C[0].dif<=2;
+      return ' <button class="cmp-rowbtn" data-acred="'+m.uid+'" style="width:auto;padding:2px 8px;white-space:nowrap'+(dup?';color:var(--red);font-weight:700':'')+'" title="Unir este ingreso con el cobro de VIUMI para que no quede dos veces">'+(dup?'⚠️ Duplicado: unir':'🔗 Es VIUMI')+'</button>'; };
+    d.movs.forEach(m=>{ mh+='<tr><td data-label="Fecha">'+fmtFecha(m.fecha)+'</td><td data-label="Concepto">'+esc(m.concepto)+btnAcred(m)+(m.tipo==='manual'?' <button class="cmp-rowbtn" data-delmov="'+m.uid+'" title="Eliminar este movimiento manual">✕</button>':'')+'</td>'+
       '<td class="num" data-label="Entra" style="color:var(--green)">'+(m.signo>0?money(m.monto):'')+'</td>'+
       '<td class="num" data-label="Sale" style="color:var(--red)">'+(m.signo<0?money(m.monto):'')+'</td></tr>'; });
     $('caj-tabla-mov').innerHTML=mh; window.__ordenable('caj-tabla-mov');
     $('caj-tabla-mov').querySelectorAll('button[data-delmov]').forEach(b=>b.onclick=()=>{ if(confirm('¿Eliminar este movimiento manual?')) removeDoc(b.dataset.delmov); });
+    $('caj-tabla-mov').querySelectorAll('button[data-acred]').forEach(b=>b.onclick=()=>abrirVincularAcred(caja.movs.find(x=>x._uid===b.dataset.acred)));
   }
   function k(l,cls,v,sub){ return '<div class="kpi '+cls+'"><div class="label">'+l+'</div><div class="value" style="font-size:20px">'+v+'</div><div class="sub">'+sub+'</div></div>'; }
   // Gráfico del FLUJO (26/10, pedido de Marcelo: "debería haber una forma gráfica de ver el flujo"). Sale
@@ -12682,7 +12778,7 @@ function buildFilterTable(cfg){
   function abrirMov(){ editing={tipo:'mov'};
     $('caj-form-title').textContent='Movimiento manual de caja';
     $('caj-form').innerHTML =
-      '<p class="note" style="margin-top:0">Solo para lo que <b>no</b> pasa por Ventas ni Compras: un retiro, un ingreso de plata, un gasto de caja chica. Los cobros y pagos normales ya se cuentan solos.</p>'+
+      '<p class="note" style="margin-top:0">Solo para lo que <b>no</b> pasa por Ventas ni Compras: un retiro, un ingreso de plata, un gasto de caja chica. Los cobros y pagos normales ya se cuentan solos. La acreditación de <b>VIUMI / Argenpay</b> tampoco: se marca con ✅ en <b>Debe y Haber</b> (si la cargás acá, te ofrece unirla con la venta para que no quede dos veces).</p>'+
       '<div class="cmp-form-grid" style="grid-template-columns:1fr 1fr">'+
         fld('Tipo','','<select id="caj-m-signo"><option value="1">Entra plata (+)</option><option value="-1">Sale plata (−)</option><option value="0">Traspaso entre cuentas</option></select>')+
         fld('Fecha','','<input type="date" id="caj-m-fecha" value="'+hoyISO+'">')+
@@ -12715,7 +12811,10 @@ function buildFilterTable(cfg){
         persist({_uid:id+'_o', tipo:'mov', signo:-1, fecha:f, monto, cuenta:de, concepto:'Traspaso a '+a+(nota?' · '+nota:''), origen:'traspaso', traspasoId:id, ts});
         persist({_uid:id+'_d', tipo:'mov', signo:1, fecha:f, monto, cuenta:a, concepto:'Traspaso desde '+de+(nota?' · '+nota:''), origen:'traspaso', traspasoId:id, ts});
         cerrar(); return; }
-      persist({tipo:'mov', signo:num($('caj-m-signo').value)>=0?1:-1, fecha:$('caj-m-fecha').value||hoyISO, monto, concepto:$('caj-m-concepto').value||'Movimiento manual', cuenta:($('caj-m-cuenta')?$('caj-m-cuenta').value:''), ts:hoyISO+'T'+new Date().toTimeString().slice(0,8)}); cerrar(); };
+      const nuevo={tipo:'mov', signo:num($('caj-m-signo').value)>=0?1:-1, fecha:$('caj-m-fecha').value||hoyISO, monto, concepto:$('caj-m-concepto').value||'Movimiento manual', cuenta:($('caj-m-cuenta')?$('caj-m-cuenta').value:''), ts:hoyISO+'T'+new Date().toTimeString().slice(0,8)};
+      // Un ingreso que parece una acreditación de VIUMI se ofrece vincular ANTES de guardarlo.
+      if(nuevo.signo>0 && nuevo.fecha<=hoyISO && candidatosAcreditacion(nuevo, ventas).length){ abrirVincularAcred(nuevo, ()=>{ persist(nuevo); cerrar(); }); return; }
+      persist(nuevo); cerrar(); };
     $('caj-modal').classList.add('open');
   }
   function cerrar(){ $('caj-modal').classList.remove('open'); editing=null; }
