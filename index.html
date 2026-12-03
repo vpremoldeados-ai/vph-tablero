@@ -20547,6 +20547,25 @@ function buildFilterTable(cfg){
     drawCorralones();
     return true;
   }
+  // NÚMERO SIN WHATSAPP (03/12, reporte de Marcelo): en una fila que ya estaba en «Falta dato», marcarlo solo sumaba
+  // una nota que no se ve y el mismo botón volvía a aparecer. La fila recuerda QUÉ número no tiene, por el número
+  // que abriría el chat: cargarlo de otra forma («+54 11…», un fijo sin el 9) es otro número y vuelve el 📲.
+  function corWaNumero(tel){ const l=topesWaLink(tel); return l ? l.split('phone=')[1] : ''; }
+  // Día (dd/mm) en que se marcó ese número; '' si no. Las filas marcadas antes de esto solo tienen la nota.
+  function corSinWa(r, tel){
+    const k=corWaNumero(tel); if(!r || !k) return '';
+    if(r.sinWa) return r.sinWa[k]||'';
+    if(r.estado!=='falta-dato' || corWaNumero(r.telefono)!==k) return '';
+    const n=String(r.notas||'').match(/sin WhatsApp \d\d\/\d\d/g);
+    return n ? n[n.length-1].slice(-5) : '';
+  }
+  // «Sí tiene»: se marcó por error. Queda la nota, pero el número vuelve a ofrecer el 📲.
+  function corQuitarSinWa(ci){
+    const r=CORW[ci]; if(!r) return;
+    const k=corWaNumero(corTelDe(r, corAccionDe(r)||'primero')); if(!k) return;
+    corUpd(ci, x=>({...x, sinWa:{...(x.sinWa||{}), [k]:''}}));
+    drawCorralones();
+  }
   // Al confirmar que SALIÓ: el estado avanza solo (primero → Consultado, presentación → Presentado); el catálogo queda
   // anotado y desde ahí corre el seguimiento; un seguimiento suma 1 y reinicia el reloj. «No salió» solo saca la
   // pregunta. La fecha del envío es la del día en que se abrió el chat, aunque se confirme después.
@@ -20557,7 +20576,14 @@ function buildFilterTable(cfg){
       const p=r.sinConfirmar; if(!p || p.accion!==sc.accion || p.fecha!==sc.fecha || p.ts!==sc.ts) return r;
       const n={...r}; delete n.sinConfirmar;
       if(!salio){
-        if(sinWa){ n.estado='falta-dato'; n.notas=(r.notas?r.notas+' · ':'')+'sin WhatsApp '+hoyISO.slice(8,10)+'/'+hoyISO.slice(5,7); }
+        if(sinWa){
+          const dm=hoyISO.slice(8,10)+'/'+hoyISO.slice(5,7), k=corWaNumero(corTelDe(r, sc.accion));
+          if(k) n.sinWa={...(r.sinWa||{}), [k]:dm};
+          // A «Falta dato» vuelve solo si es el número del corralón y todavía no hubo avance; si no, conserva el estado.
+          if(k===corWaNumero(r.telefono) && ['pendiente','falta-dato','consultado'].indexOf(r.estado||'pendiente')>=0) n.estado='falta-dato';
+          const nota='sin WhatsApp '+dm;
+          if(String(r.notas||'').indexOf(nota)<0) n.notas=(r.notas?r.notas+' · ':'')+nota;
+        }
         return n;
       }
       const cuando=sc.fecha||hoyISO;
@@ -20725,6 +20751,9 @@ function buildFilterTable(cfg){
       }
       else if(!accion) btn='<span style="color:#94a3b8;font-size:11px">'+(est.k==='presentado'||est.k==='consultado'||est.k==='negociando'?'esperando respuesta':'—')+'</span>';
       else if(!topesWaLink(tel)) btn='<span style="color:#94a3b8;font-size:11px">'+(COR_AL_CONTACTO.indexOf(accion)>=0?'cargá el teléfono del contacto':'sin tel.')+'</span>';
+      else if(corSinWa(r, tel)) btn='<div style="font-size:11.5px;font-weight:700;color:#b91c1c">📵 Sin WhatsApp ('+esc(corSinWa(r, tel))+')</div>'+
+          '<div style="font-size:10.5px;white-space:normal;max-width:190px;color:#64748b">Cargá otro número o usá ✉️ Mail. Si es un fijo, probá escribirlo como +54 11…, sin el 9.</div>'+
+          '<button class="cmp-btn" data-cor-conwa="'+ci+'" style="padding:2px 7px;font-size:11px;margin-top:3px">↩ Sí tiene</button>';
       // Al reconsultar antes del catálogo queda también el botón para mandarlo, por si contesta.
       else btn=boton(accion)+(accion==='seg-contacto' ? '<div style="margin-top:4px">'+boton('catalogo')+'</div>' : '');
       const prox=sc?'':corProximoSeguimiento(r);
@@ -20762,6 +20791,7 @@ function buildFilterTable(cfg){
     tabla.querySelectorAll('[data-cor-si]').forEach(b=>b.onclick=()=>corConfirmar(+b.dataset.corSi, true));
     tabla.querySelectorAll('[data-cor-no]').forEach(b=>b.onclick=()=>corConfirmar(+b.dataset.corNo, false));
     tabla.querySelectorAll('[data-cor-sinwa]').forEach(b=>b.onclick=()=>corConfirmar(+b.dataset.corSinwa, false, true));
+    tabla.querySelectorAll('[data-cor-conwa]').forEach(b=>b.onclick=()=>corQuitarSinWa(+b.dataset.corConwa));
     tabla.querySelectorAll('[data-cor-chat]').forEach(b=>b.onclick=()=>corAbrirChat(+b.dataset.corChat, b.dataset.corAccion));
     tabla.querySelectorAll('[data-cor-mail]').forEach(b=>b.onclick=()=>corAbrirMail(+b.dataset.corMail));
     tabla.querySelectorAll('[data-cor-msi]').forEach(b=>b.onclick=()=>corConfirmarMail(+b.dataset.corMsi, true));
