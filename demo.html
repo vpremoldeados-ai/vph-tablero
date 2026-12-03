@@ -20277,6 +20277,15 @@ function buildFilterTable(cfg){
   }
    
    
+  const BN_RECONSULTA_DIAS=4;    
+  function bnEnGestion(r){ return !!r && (r.estado==='interesado' || r.estado==='muestra'); }
+  function bnTocaReconsulta(r){ return bnEnGestion(r) && !!r.proxContacto && String(r.proxContacto)<=hoyISO; }
+  function bnMensajeReconsulta(r){
+    const m=String((r&&r.msgPreparado)||'').trim(); if(m) return m;
+    return bnSaludo(r&&r.nombre)+' ¿Pudieron ver lo de los Cubos de Apoyo CA-30 para sus módulos? Si me dicen cuántos necesitan y dónde los llevamos, les paso el precio actualizado con el flete. '+bnFirma()+', Vassallo Premoldeados.';
+  }
+   
+   
   function bnNombreSaludo(nombre){
     let n=String(nombre||'').replace(/\([^)]*\)/g,' ').split(/\s[-–—|]\s/)[0];
     n=n.replace(/[\s,]+(S\.?\s?A\.?\s?S\.?|S\.?\s?R\.?\s?L\.?|S\.?\s?A\.?|Ltda\.?)\s*$/i,'').replace(/\s+/g,' ').trim();
@@ -20330,8 +20339,8 @@ function buildFilterTable(cfg){
     const vieja=BNW[bi]; if(!vieja) return; BNW=BNW.filter((x,j)=>j!==bi); bnReubicar();
     if(window.__usaNube) filaQuitar(BN_FILAS, vieja); else bnGuardarLocal();
   }
-  function bnBtnLabel(){ const seg=BNW.filter(bnTocaSeguimiento).length;
-    return '📐 Base Nivel'+(BNW.length?(' ('+BNW.length+(seg?(' · '+seg+' a seguir'):'')+')'):''); }
+  function bnBtnLabel(){ const seg=BNW.filter(bnTocaSeguimiento).length, rec=BNW.filter(bnTocaReconsulta).length;
+    return '📐 Base Nivel'+(BNW.length?(' ('+BNW.length+(seg?(' · '+seg+' a seguir'):'')+(rec?(' · '+rec+' a reconsultar'):'')+')'):''); }
   function bnSubscribe(){ if(!window.__usaNube){ BNW=bnLoadLocal(); return; } const c=fb(); if(!c||!c.db) return; if(bnUnsub)bnUnsub();
     bnUnsub=c.FS.onSnapshot(c.FS.doc(c.db,BN_COL,BN_DOC), snap=>{ const d=snap.exists()?snap.data():null; BNW=(d&&Array.isArray(d.filas))?d.filas:[]; bnCargado=true; bnReubicar();
       const btn=$('crm-tab-basenivel'); if(btn) btn.textContent=bnBtnLabel();
@@ -20363,6 +20372,8 @@ function buildFilterTable(cfg){
   function bnAplicarEnvio(r, accion, firma, pc, ts){
     const x={...r, accionPor:firma, ultimoEnvioFecha:hoyISO, ultimoEnvioTs:ts, ultimoEnvioPc:pc};
     if(accion==='seguimiento') return {...x, seguimientoFecha:hoyISO};
+    if(accion==='reconsulta') return {...x, reconsultas:(Number(r.reconsultas)||0)+1, msgPreparado:'', proxContacto:addDiasHabiles(hoyISO, BN_RECONSULTA_DIAS),
+      notas:[String(r.notas||'').trim(), '('+hoyISO.slice(8,10)+'/'+hoyISO.slice(5,7)+') Reconsulta por WhatsApp.'].filter(Boolean).join(' | ')};
     return {...x, contactoFecha:hoyISO, estado:(['pendiente','falta-dato'].includes(r.estado||'pendiente')?'contactado':r.estado)};
   }
   function bnSinWa(r){ return {...r, estado:'falta-dato', notas:('📵 sin WhatsApp '+hoyISO.slice(8,10)+'/'+hoyISO.slice(5,7)+'. '+(r.notas||'')).trim()}; }
@@ -20626,17 +20637,18 @@ function buildFilterTable(cfg){
   function drawBaseNivel(){
     const cont=$('crm-bn-controles'), tabla=$('crm-bn-tabla'); if(!cont||!tabla) return;
     const n=k=>BNW.filter(r=>(r.estado||'pendiente')===k).length;
-    const seg=BNW.filter(bnTocaSeguimiento).length;
+    const seg=BNW.filter(bnTocaSeguimiento).length, rec=BNW.filter(bnTocaReconsulta).length;
     cont.innerHTML=
       '<div style="font-size:12px;color:#475569;line-height:1.55;margin-bottom:8px">'+
         '<b>Cómo se usa:</b> 📲 abre el WhatsApp con el mensaje y deja el <b>flyer copiado</b> (en el chat: Ctrl+V y Enviar). Después confirmá si salió. '+
         'A los '+BN_SEGUI_DIAS+' días, a los que no contestaron les aparece <b>🔁 Seguimiento</b>. ✉️ arma el mail en tu Gmail y también deja el <b>flyer copiado</b>: pegalo con <b>Ctrl+V abajo de la firma</b>, así se ve dentro del mail (no como adjunto). '+
-        'Cuando alguien contesta, cambiale el estado (Interesado / Muestra entregada / Compró).</div>'+
+        'Cuando alguien contesta, cambiale el estado (Interesado / Muestra entregada / Compró). Los interesados llevan <b>📅 próximo contacto</b>: ese día aparecen en <b>Reconsultar hoy</b>. Con ✏️ preparás el mensaje.</div>'+
       bnAutoHtml()+
       '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px">'+
         '<span style="font-weight:800;font-size:13px">'+BNW.length+' prospectos</span>'+
         BN_ESTADOS.map(e=>'<button class="filter-btn'+(bnFiltro===e.k?' active':'')+'" data-bn-filtro="'+e.k+'">'+esc(e.l)+' ('+n(e.k)+')</button>').join('')+
         (seg?('<button class="filter-btn'+(bnFiltro==='seguir'?' active':'')+'" data-bn-filtro="seguir" style="border-color:#d98324;color:#b45309;font-weight:700">🔁 Toca seguimiento ('+seg+')</button>'):'')+
+        (rec?('<button class="filter-btn'+(bnFiltro==='reconsultar'?' active':'')+'" data-bn-filtro="reconsultar" style="border-color:#1e9e5a;color:#157a1d;font-weight:700">📅 Reconsultar hoy ('+rec+')</button>'):'')+
         (bnFiltro?'<button class="filter-btn" data-bn-filtro="">✕ Todos</button>':'')+
         '<span style="margin-left:auto;display:flex;gap:8px">'+
           '<a class="cmp-btn" href="'+BN_FLYER_PNG+'" target="_blank" rel="noopener" title="Ver el flyer">🖼️ Flyer</a>'+
@@ -20649,9 +20661,9 @@ function buildFilterTable(cfg){
         '<button class="cmp-btn" data-bn-si style="background:#1e9e5a;color:#fff">✓ Lo mandé</button> '+
         (bnConfirm.accion!=='mail'?'<button class="cmp-btn" data-bn-sinwa title="El número no tiene WhatsApp: queda en Falta dato">📵 No tiene WhatsApp</button> ':'')+
         '<button class="cmp-btn" data-bn-no>✗ No salió</button></div>') : '');
-    const vista=BNW.map((r,bi)=>({r,bi})).filter(({r})=> !bnFiltro || (bnFiltro==='seguir' ? bnTocaSeguimiento(r) : (r.estado||'pendiente')===bnFiltro));
+    const vista=BNW.map((r,bi)=>({r,bi})).filter(({r})=> !bnFiltro || (bnFiltro==='seguir' ? bnTocaSeguimiento(r) : bnFiltro==='reconsultar' ? bnTocaReconsulta(r) : (r.estado||'pendiente')===bnFiltro));
     const ordEst=k=>({pendiente:0,contactado:1,interesado:2,muestra:3,'falta-dato':4,cliente:5,'sin-interes':6})[k||'pendiente'];
-    vista.sort((a,b)=> ((bnTocaSeguimiento(b.r)?1:0)-(bnTocaSeguimiento(a.r)?1:0)) || (ordEst(a.r.estado)-ordEst(b.r.estado)) || String(a.r.nombre||'').localeCompare(String(b.r.nombre||''),'es'));
+    vista.sort((a,b)=> ((bnTocaReconsulta(b.r)?1:0)-(bnTocaReconsulta(a.r)?1:0)) || ((bnTocaSeguimiento(b.r)?1:0)-(bnTocaSeguimiento(a.r)?1:0)) || (ordEst(a.r.estado)-ordEst(b.r.estado)) || String(a.r.nombre||'').localeCompare(String(b.r.nombre||''),'es'));
     const fmt=f=>f?(String(f).slice(8,10)+'/'+String(f).slice(5,7)):'';
     let html='<thead><tr><th>Prospecto</th><th>Teléfono</th><th>Email</th><th>Estado</th><th>📲 WhatsApp</th><th>✉️ Mail</th><th>Notas</th><th></th></tr></thead><tbody>';
     vista.forEach(({r,bi})=>{
@@ -20659,6 +20671,7 @@ function buildFilterTable(cfg){
       const e=bnEstado(r.estado);
       const wa = !lk ? '<span style="color:#94a3b8;font-size:11px">sin tel.</span>' :
         (bnTocaSeguimiento(r) ? '<button class="cmp-btn" data-bn-chat="'+bi+'" data-bn-accion="seguimiento" style="border-color:#d98324;color:#b45309" title="Mensaje de seguimiento: no contestó el primero">🔁 Seguimiento</button>'
+          : bnEnGestion(r) ? '<button class="cmp-btn" data-bn-chat="'+bi+'" data-bn-accion="reconsulta" style="border-color:#1e9e5a;color:#157a1d" title="'+esc(bnMensajeReconsulta(r))+'">🔁 Reconsultar</button> <button class="cmp-btn" data-bn-msg="'+bi+'" title="Preparar o cambiar el mensaje">✏️'+(String(r.msgPreparado||'').trim()?' ✓':'')+'</button>'
           : '<button class="cmp-btn" data-bn-chat="'+bi+'" data-bn-accion="contacto" title="Abre el WhatsApp con el mensaje y copia el flyer">📲</button>')+
         (r.contactoFecha?('<div style="font-size:10.5px;color:#64748b">contacto '+fmt(r.contactoFecha)+(r.seguimientoFecha?(' · seg. '+fmt(r.seguimientoFecha)):'')+'</div>'):'');
       const em=String(r.email||'').trim();
@@ -20669,7 +20682,7 @@ function buildFilterTable(cfg){
         '<td><input data-bn-tel="'+bi+'" value="'+esc(r.telefono||'')+'" placeholder="351..." style="width:110px"></td>'+
         '<td><input data-bn-email="'+bi+'" value="'+esc(r.email||'')+'" placeholder="—" style="width:150px"></td>'+
         '<td data-sortval="'+esc(e.l)+'"><select data-bn-estado="'+bi+'" style="color:'+e.c+';font-weight:700">'+BN_ESTADOS.map(x=>'<option value="'+x.k+'"'+(x.k===(r.estado||'pendiente')?' selected':'')+'>'+esc(x.l)+'</option>').join('')+'</select></td>'+
-        '<td style="white-space:nowrap">'+wa+'</td>'+
+        '<td style="white-space:nowrap">'+wa+(bnEnGestion(r)?('<div style="font-size:10.5px;margin-top:3px">📅 <input type="date" data-bn-prox="'+bi+'" value="'+esc(r.proxContacto||'')+'" title="Próximo contacto" style="font-size:11px;width:118px;'+(bnTocaReconsulta(r)?'color:#c62828;font-weight:700':'')+'">'+(r.ultimoEnvioFecha?('<div style="color:#64748b">último '+fmt(r.ultimoEnvioFecha)+(r.reconsultas?(' · '+r.reconsultas+' reconsulta'+(r.reconsultas>1?'s':'')):'')+'</div>'):'')+'</div>'):'')+'</td>'+
         '<td style="white-space:nowrap">'+ml+'</td>'+
         '<td><input data-bn-nota="'+bi+'" value="'+esc(r.notas||'')+'" title="'+esc(r.notas||'')+'" style="width:100%;min-width:140px;border:0;background:transparent;color:#475569"></td>'+
         '<td><button class="cmp-x" data-bn-borrar="'+bi+'" title="Sacar de la lista">✕</button></td>'+
@@ -20696,10 +20709,14 @@ function buildFilterTable(cfg){
     tabla.querySelectorAll('[data-bn-chat]').forEach(b=>b.onclick=()=>{
       const bi=+b.dataset.bnChat, accion=b.dataset.bnAccion, r=BNW[bi]; if(!r) return;
       const lk=topesWaLink(r.telefono); if(!lk) return;
-      if(accion!=='seguimiento') bnCopiarFlyer();    
-      window.open(lk+'&text='+encodeURIComponent(bnTexto(accion, r.nombre)), '_blank');
+      if(accion==='contacto') bnCopiarFlyer();    
+      window.open(lk+'&text='+encodeURIComponent(accion==='reconsulta' ? bnMensajeReconsulta(r) : bnTexto(accion, r.nombre)), '_blank');
       bnConfirm={bi, accion, fila:r}; drawBaseNivel();
     });
+    tabla.querySelectorAll('[data-bn-prox]').forEach(i=>i.onchange=()=>{ const v=i.value; bnUpd(+i.dataset.bnProx, r=>({...r, proxContacto:v})); const b=$('crm-tab-basenivel'); if(b) b.textContent=bnBtnLabel(); drawBaseNivel(); });
+    tabla.querySelectorAll('[data-bn-msg]').forEach(b=>b.onclick=()=>{ const bi=+b.dataset.bnMsg, r=BNW[bi]; if(!r) return;
+      const t=prompt('Mensaje para '+(r.nombre||''), bnMensajeReconsulta(r)); if(t==null) return;
+      bnUpd(bi, x=>({...x, msgPreparado:t.trim()})); drawBaseNivel(); });
     tabla.querySelectorAll('[data-bn-mail]').forEach(b=>b.onclick=()=>{
       const bi=+b.dataset.bnMail, r=BNW[bi]; if(!r) return;
       bnCopiarFlyer();    
