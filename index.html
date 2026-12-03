@@ -16019,6 +16019,7 @@ function buildFilterTable(cfg){
   function aplicarAutoSeguimiento(l, estadoPrevio){
     const est = l.estado||'nuevo';
     if(est===estadoPrevio) return;
+    if(l.msgPreparado) l.msgPreparado='';
     if(SIN_SEGUIMIENTO.includes(est)){ l.proximoSeguimiento=''; return; }
     // Para mayoristas: si hay actividades sin resolver, el próximo seguimiento depende del tipo.
     // Presupuestos: 3 días (igual que minoristas). Otras actividades: 15 días.
@@ -16188,7 +16189,10 @@ function buildFilterTable(cfg){
              hoy: act.filter(l=>f(l)===hoy).sort(porMonto) };
   }
   // Un mensaje distinto por etapa: no repetir "¿pudiste ver el presupuesto?".
+  // 03/12: si el lead tiene un mensaje preparado a medida (`msgPreparado`), sale ese. Se vacía al marcar ✓ Ya le escribí
+  // o al cambiar de etapa, para no mandarlo dos veces.
   function mensajeReconsulta(l){
+    const prep=String(l.msgPreparado||'').trim(); if(prep) return prep;
     const nom=String(l.cliente||'').trim().split(/\s+/)[0]||''; const hola='Hola'+(nom?' '+nom:'')+', ';
     const est=l.estado||'nuevo';
     if(est==='reconsulta1') return hola+'te escribo por el presupuesto que te pasamos. ¿En qué etapa está la obra? Así vemos cuándo te conviene recibir el material.';
@@ -16398,7 +16402,7 @@ function buildFilterTable(cfg){
   // cambiarle el estado. Así sale de la lista hasta que le toque de nuevo. Si esa etapa no agenda recordatorio (0 días), queda sin fecha.
   function yaLeEscribi(l){
     const dias=HORARIO_SEGUIMIENTO()[l.estado||'nuevo']||0;
-    l.contactado=true; l.proximoSeguimiento = dias>0 ? addDiasHabiles(hoyISO, dias) : ''; l.seguiAgendado=hoyISO;
+    l.msgPreparado=''; l.contactado=true; l.proximoSeguimiento = dias>0 ? addDiasHabiles(hoyISO, dias) : ''; l.seguiAgendado=hoyISO;
     persist(l); return l.proximoSeguimiento;
   }
   let prioAbierto={};   // qué bloques plegables quedaron abiertos: el panel se repinta con cada cambio y no tiene que cerrarse solo
@@ -16422,7 +16426,7 @@ function buildFilterTable(cfg){
           ESTADOS.map(x=>'<option value="'+x.k+'"'+(x.k===e.k?' selected':'')+'>'+esc(x.l)+'</option>').join('')+'</select></span></td>'+
         '<td style="white-space:nowrap">'+(montoLead(l)>0?'<b>'+money(montoLead(l))+'</b>':'<span style="color:var(--muted)">—</span>')+'</td>'+
         '<td><input type="date" class="segui-fecha'+(venc?' venc':' hoy')+'" data-segui="'+esc(l._uid)+'" value="'+esc(f)+'" title="Próximo contacto: cambialo acá mismo; al reprogramarlo sale de esta lista hasta que le toque">'+nota+'</td>'+
-        '<td><div class="acts">'+(wa?'<a class="cmp-rowbtn" href="'+wa+'?text='+encodeURIComponent(mensajeReconsulta(l))+'" target="_blank" rel="noopener" title="Abre el chat con el mensaje de esta etapa ya escrito">📲 Escribir</a>':'<span style="color:#c0392b;font-size:11px">sin tel.</span>')+
+        '<td><div class="acts">'+(wa?'<a class="cmp-rowbtn" href="'+wa+'?text='+encodeURIComponent(mensajeReconsulta(l))+'" target="_blank" rel="noopener" title="Abre el chat con el mensaje ya escrito">📲 Escribir'+(l.msgPreparado?' ✓':'')+'</a>':'<span style="color:#c0392b;font-size:11px">sin tel.</span>')+
           '<button class="cmp-rowbtn" data-prio-escribi="'+esc(l._uid)+'" title="Lo anota como contactado y lo vuelve a agendar según su etapa, sin cambiarle el estado">✓ Ya le escribí</button>'+
           '<button class="cmp-rowbtn" data-act="edit" data-id="'+esc(l._uid)+'">Abrir</button></div>'+telWaHtml(l.telefono,wa)+'</td></tr>'; };
     const tabla=lista.length
