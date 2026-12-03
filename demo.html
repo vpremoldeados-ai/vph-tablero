@@ -20919,9 +20919,12 @@ function buildFilterTable(cfg){
       }
       const cuando=sc.fecha||hoyISO;
       n.enviosDia=corSumarEnvio(r, cuando);
-      n.ultimoMensajeFecha=cuando; n.ultimoMensajePor=corFirma();
-      if(sc.accion==='primero'){ n.estado='consultado'; n.primerContactoFecha=cuando; n.seguimientos=0; }
-      else if(sc.accion==='presentacion'){ n.estado='presentado'; n.presentadoFecha=cuando; n.catalogoFecha=''; n.seguimientos=0; }
+       
+      n.ultimoMensajeFecha=r.ultimoMensajeFecha>cuando ? r.ultimoMensajeFecha : cuando; n.ultimoMensajePor=corFirma();
+       
+      const yaPresentado=r.estado==='presentado';
+      if(sc.accion==='primero'){ if(!yaPresentado) n.estado='consultado'; n.primerContactoFecha=cuando; n.seguimientos=0; }
+      else if(sc.accion==='presentacion'){ n.estado='presentado'; n.presentadoFecha=cuando; if(!yaPresentado) n.catalogoFecha=''; n.seguimientos=0; }
       else if(sc.accion==='catalogo'){ n.catalogoFecha=cuando; n.seguimientos=0; }
       else n.seguimientos=(r.seguimientos||0)+1;
       return n;
@@ -20955,6 +20958,7 @@ function buildFilterTable(cfg){
     }
     return '';
   }
+   
    
    
    
@@ -21004,14 +21008,29 @@ function buildFilterTable(cfg){
     return true;
   }
    
+   
+  function corAntesDePresentar(r){ return ['pendiente','falta-dato','consultado','con-contacto'].indexOf((r&&r.estado)||'pendiente')>=0; }
+   
   function corConfirmarMail(ci, salio){
-    const mc=(CORW[ci]||{}).mailSinConfirmar; if(!mc){ drawCorralones(); return; }
+    const fila=CORW[ci]||{}, mc=fila.mailSinConfirmar; if(!mc){ drawCorralones(); return; }
+     
+    const presentar = !!salio && corAntesDePresentar(fila) && confirm('¿Pasamos «'+(fila.nombre||'este corralón')+'» a «Presentado»?\n\n'+
+      'Aceptar: te habían pedido la información. En '+COR_SEGUI_PRESENTADO+' días el 🔁 les pregunta si vieron el catálogo.\n\n'+
+      'Cancelar: queda en «'+corEstado(fila.estado).l+'».\n\nEl mail queda anotado en los dos casos.');
     corUpd(ci, r=>{
       const n={...r}; delete n.mailSinConfirmar;
       if(!salio) return n;
       n.email=mc.a; n.mailFecha=mc.fecha; n.catalogoFecha=mc.fecha;
       const nota=mc.fecha.slice(8,10)+'/'+mc.fecha.slice(5,7)+': info enviada por mail a '+mc.a;
       if(String(r.notas||'').indexOf(nota)<0) n.notas=(r.notas?r.notas+' · ':'')+nota;
+      if(presentar && corAntesDePresentar(r)){
+        n.estado='presentado'; n.estadoFecha=hoyISO; n.presentadoFecha=mc.fecha; n.seguimientos=0;
+         
+        if(!(r.ultimoMensajeFecha>=mc.fecha)){
+          if(!r.enviosDia || r.enviosDia.fecha<=mc.fecha) n.enviosDia={fecha:mc.fecha, n:corEnviosDe(r, mc.fecha)};
+          n.ultimoMensajeFecha=mc.fecha;
+        }
+      }
       return n;
     });
     drawCorralones();
@@ -21030,7 +21049,7 @@ function buildFilterTable(cfg){
         '3) <b>📲 Presentar al contacto</b> le escribe a esa persona y deja copiada la segunda imagen (<a href="'+COR_IMG_PROVEEDORES+'" target="_blank" rel="noopener">verla</a>). '+
         '4) <b>📎 Mandar catálogo</b>: se adjunta a mano con el clip. Córdoba: <i>'+esc(COR_CATALOGO)+'</i> (queda copiada además la lista de precios, que ese PDF no trae). Para Buenos Aires va su propio catálogo: <i>'+esc(COR_CATALOGO_BA)+'</i>. Para Rosario: <i>'+esc(COR_CATALOGO_ROS)+'</i>. '+
         '5) <b>🔁 Seguimiento</b>: si no contesta, a los '+COR_SEGUI_PRESENTADO+' días aparece solo (antes y después del catálogo) y sigue hasta que marques «Aceptó» o «Sin interés». La fila dice desde qué día. En cada paso confirmá <b>en la misma fila</b> si el mensaje salió: mientras no lo hagas queda en amarillo. '+
-        'Si te piden la información <b>por mail</b>, escribí la dirección debajo del corralón y tocá <b>✉️ Mail</b>: abre Gmail con el mensaje armado; adjuntá el catálogo, mandalo y confirmá en la fila. '+
+        'Si te piden la información <b>por mail</b>, escribí la dirección debajo del corralón y tocá <b>✉️ Mail</b>: abre Gmail con el mensaje armado; adjuntá el catálogo, mandalo y confirmá en la fila: ahí te pregunta si pasa a «Presentado». '+
         (tope?'<b>Tope:</b> '+tope+' mensajes por día, para que WhatsApp no restrinja el número; al llegar, los botones se frenan hasta mañana.':'')+'</div>'+
       '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px">'+
         '<span style="font-weight:800;font-size:13px">'+CORW.length+' corralones</span>'+
