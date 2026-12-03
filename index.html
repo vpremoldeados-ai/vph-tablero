@@ -1468,7 +1468,7 @@
         <div class="asof" id="pe-ent-asof"></div>
         <div style="margin-bottom:10px"><input type="text" class="search-box" id="pe-ent-buscar" placeholder="Buscar cliente o transportista..." style="margin-left:0"></div>
         <div id="pe-entregadas"></div>
-        <p class="note">Cada tarjeta es un <b>viaje</b>: los clientes que se entregaron el <b>mismo día con el mismo transportista</b>. La fecha y el transportista se congelan al marcar <b>Entregado</b>, así que cambiar después el pedido no altera lo que quedó registrado. Los pedidos entregados <b>antes</b> de que esto existiera se agrupan por el transportista que tienen cargado hoy, y se marcan con <b>·</b>.</p>
+        <p class="note">Cada tarjeta es un <b>viaje</b>: los clientes que se entregaron el <b>mismo día con el mismo transportista</b>. La fecha y el transportista se congelan al marcar <b>Entregado</b>, así que cambiar después el pedido no altera lo que quedó registrado. Si una entrega se marcó por error, <b>↩ A pendiente</b> la devuelve a coordinar y repone el stock. Los pedidos entregados <b>antes</b> de que esto existiera se agrupan por el transportista que tienen cargado hoy, y se marcan con <b>·</b>.</p>
       </section>
     </div>
 
@@ -25338,6 +25338,7 @@ function buildFilterTable(cfg){
               (finalDe(p)?' <span class="pe-despacho" style="display:inline-block;margin:0">🔁 despachado en '+esc(finalDe(p))+'</span>':'')+'</span>'+
             '<span style="color:var(--muted);white-space:nowrap">'+(t.pallets?t.pallets+' pal':'—')+'</span>'+
             '<button class="cmp-rowbtn" data-pact="remito" data-id="'+esc(p._uid)+'" title="Reimprimir el remito de '+esc(p.cliente||'')+'" style="flex:0 0 auto">🖨️ Remito</button>'+
+            '<button class="cmp-rowbtn" data-pact="reabrir" data-id="'+esc(p._uid)+'" title="No salió o se marcó por error: vuelve a entregas pendientes y se devuelve el stock" style="flex:0 0 auto">↩ A pendiente</button>'+
           '</div>'; }).join('')+'</div>'+
       '</div>'; }).join('');
     bindAccionesPedido(cont);
@@ -25802,7 +25803,8 @@ function buildFilterTable(cfg){
       else if(a==='wa') menuWaPedido(pe);
       else if(a==='partir') abrirPartirPedido(pe);
       else if(a==='unir') abrirUnirPedido(pe);
-      else if(a==='entregar') marcarEntregado(pe); });
+      else if(a==='entregar') marcarEntregado(pe);
+      else if(a==='reabrir') reabrirEntrega(pe); });
   }
   // ---------- WhatsApp del pedido + programa del transportista (usa window.__wa) ----------
   function telPedido(pe){ if(!window.__wa) return ''; const cli=(window.__catalogoClientes?window.__catalogoClientes():[]).find(c=>norm(c.nombre)===norm(pe.cliente))||{}; return window.__wa.telWa(pe.cliente, cli.cuit); }
@@ -26446,6 +26448,34 @@ function buildFilterTable(cfg){
     pe.transporteFinalEntrega=String(pe.transporteFinal||'').trim();   // 🔁 transporte de carga en que se despachó (congelado, igual que el transporte)
     persistPed(pe);
     return ids;
+  }
+
+  /* ---------- ↩ VOLVER A ENTREGA PENDIENTE (03/12, pedido de Marcelo) ----------------------------
+     Para una entrega marcada por error o que al final no salió. Borra los movimientos de
+     `vph_entregas` de ESE pedido (el stock vuelve) y recién cuando se borraron lo deja pendiente:
+     al revés, un borrado que falla dejaría el pedido para entregar de nuevo y se descontaría dos veces. */
+  const reabriendo=new Set();
+  function reabrirEntrega(pe){
+    const c=fb(); if(!c||!c.db){ alert('Iniciá sesión.'); return; }
+    if(!pe || pe.estado!=='entregado' || reabriendo.has(pe._uid)) return;
+    if(!ent.length){ alert('Todavía no cargaron los movimientos de stock. Esperá unos segundos y probá de nuevo.'); return; }
+    const movs=ent.filter(e=>e && e._uid && e.pedidoUid===pe._uid);
+    const det=movs.map(e=>'• '+(e.producto||e.codigo||'—')+': '+nf(num(e.cantidad))).join('\n');
+    const fEnt=String(pe.fechaEntregado||'').slice(0,10);
+    const cods=new Set(movs.map(e=>e.codigo).filter(Boolean));
+    const conteo=fEnt && ajustes.some(a=>a && a.motivo!=='Rotura' && cods.has(a.codigo) && String(a.fecha||'')>=fEnt);
+    if(!confirm('¿Volver a ENTREGA PENDIENTE el pedido de '+(pe.cliente||'—')+'?\n\n'
+      + (movs.length ? 'Vuelve al stock:\n'+det : '⚠️ No hay movimientos de stock guardados para este pedido: el stock NO cambia.')
+      + (conteo ? '\n\n⚠️ Después de esa entrega hubo un conteo de alguno de estos productos: revisá el stock.' : ''))) return;
+    reabriendo.add(pe._uid);
+    Promise.all(movs.map(e=>c.FS.deleteDoc(c.FS.doc(c.db,'vph_entregas',e._uid)))).then(()=>{
+      reabriendo.delete(pe._uid);
+      const vivo=pedidos.find(x=>x&&x._uid===pe._uid)||pe;   // un snapshot pudo reemplazar el objeto
+      vivo.estado='pendiente'; vivo.fechaEntregado='';
+      vivo.transporteEntrega=''; vivo.viajeEntrega=''; vivo.transporteFinalEntrega='';
+      persistPed(vivo);
+      render();
+    }).catch(err=>{ reabriendo.delete(pe._uid); alert('No se pudo devolver el stock, el pedido sigue como entregado: '+err.message); });
   }
 
   // Form de pedido
