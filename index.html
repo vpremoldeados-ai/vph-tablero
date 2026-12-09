@@ -8570,7 +8570,13 @@ function buildFilterTable(cfg){
       else if(b.dataset.act==='entrega'){ if(window.__pedidoDesdeVenta){ const nav=[...document.querySelectorAll('#nav .nav-item')].find(x=>x.textContent.includes('Producción y Logística')); if(nav)nav.click(); window.__pedidoDesdeVenta(v); } else alert('Módulo de Producción/Entregas no disponible.'); }
       else if(b.dataset.act==='print') menuImprimir(v);
       else if(b.dataset.act==='wa') menuWhatsapp(v);
-      else if(b.dataset.act==='del'){ if(confirm('¿Eliminar la venta de '+v.cliente+' ('+money(calc(v).total)+')?')) deleteVenta(v._uid); } });
+      else if(b.dataset.act==='del'){
+        // Al borrar la venta se borra también su entrega PENDIENTE (03/12+): si no, quedaba en Entregas a coordinar.
+        const ped = window.__pedidosPendientesBorrables ? window.__pedidosPendientesBorrables(v._uid) : {borrar:[],quedan:[]};
+        let msg='¿Eliminar la venta de '+v.cliente+' ('+money(calc(v).total)+')?';
+        if(ped.borrar.length) msg+='\n\nTambién se elimina su entrega pendiente en Producción ('+ped.borrar.length+' pedido'+(ped.borrar.length>1?'s':'')+').';
+        if(ped.quedan.length) msg+='\n\n⚠️ '+ped.quedan.length+' pedido(s) NO se borran solos (ya entregado, o reúne varias ventas): revisalos en Producción.';
+        if(confirm(msg)){ deleteVenta(v._uid); if(ped.borrar.length && window.__borrarPedidos) window.__borrarPedidos(ped.borrar); } } });
     renderColsControl();
   }
 
@@ -26767,6 +26773,16 @@ function buildFilterTable(cfg){
     // agregado se vería 'sin pasar a producción' y crearía un pedido duplicado del que se unió.
     return (pedidos||[]).find(pe=>pe && (pe.ventaUid===ventaUid || (pe.ventaUids||[]).indexOf(ventaUid)>=0)) || null;
   };
+  // Al eliminar una venta: qué pedidos se pueden borrar con ella (pendientes de ESA sola venta) y cuáles
+  // quedan para revisar a mano (ya entregados —hay stock descontado— o que reúnen varias ventas).
+  window.__pedidosPendientesBorrables = function(ventaUid){
+    const r={borrar:[],quedan:[]}; if(!pedidosCargados||!ventaUid) return r;
+    (pedidos||[]).forEach(pe=>{ if(!pe) return;
+      const propio = pe.ventaUid===ventaUid, absorbido=(pe.ventaUids||[]).indexOf(ventaUid)>=0;
+      if(!propio && !absorbido) return;
+      if(pe.estado==='entregado' || absorbido || (pe.ventaUids||[]).length) r.quedan.push(pe._uid); else r.borrar.push(pe._uid); });
+    return r; };
+  window.__borrarPedidos = function(uids){ (uids||[]).forEach(u=>delPed(u)); };
   // API: TODOS los pedidos de una venta (un pedido partido en dos viajes ✂️ son dos pedidos con la
   // misma venta). Ventas lo usa para saber si se entregó TODO, PARTE o nada antes de decir que la
   // venta ya está en condición de cobrar. Misma tercera respuesta que arriba: `undefined` = "todavía

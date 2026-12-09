@@ -8974,7 +8974,13 @@ function buildFilterTable(cfg){
       else if(b.dataset.act==='entrega'){ if(window.__pedidoDesdeVenta){ const nav=[...document.querySelectorAll('#nav .nav-item')].find(x=>x.textContent.includes('Producción y Logística')); if(nav)nav.click(); window.__pedidoDesdeVenta(v); } else alert('Módulo de Producción/Entregas no disponible.'); }
       else if(b.dataset.act==='print') menuImprimir(v);
       else if(b.dataset.act==='wa') menuWhatsapp(v);
-      else if(b.dataset.act==='del'){ if(confirm('¿Eliminar la venta de '+v.cliente+' ('+money(calc(v).total)+')?')) deleteVenta(v._uid); } });
+      else if(b.dataset.act==='del'){
+         
+        const ped = window.__pedidosPendientesBorrables ? window.__pedidosPendientesBorrables(v._uid) : {borrar:[],quedan:[]};
+        let msg='¿Eliminar la venta de '+v.cliente+' ('+money(calc(v).total)+')?';
+        if(ped.borrar.length) msg+='\n\nTambién se elimina su entrega pendiente en Producción ('+ped.borrar.length+' pedido'+(ped.borrar.length>1?'s':'')+').';
+        if(ped.quedan.length) msg+='\n\n⚠️ '+ped.quedan.length+' pedido(s) NO se borran solos (ya entregado, o reúne varias ventas): revisalos en Producción.';
+        if(confirm(msg)){ deleteVenta(v._uid); if(ped.borrar.length && window.__borrarPedidos) window.__borrarPedidos(ped.borrar); } } });
     renderColsControl();
   }
 
@@ -26931,6 +26937,16 @@ function buildFilterTable(cfg){
      
     return (pedidos||[]).find(pe=>pe && (pe.ventaUid===ventaUid || (pe.ventaUids||[]).indexOf(ventaUid)>=0)) || null;
   };
+   
+   
+  window.__pedidosPendientesBorrables = function(ventaUid){
+    const r={borrar:[],quedan:[]}; if(!pedidosCargados||!ventaUid) return r;
+    (pedidos||[]).forEach(pe=>{ if(!pe) return;
+      const propio = pe.ventaUid===ventaUid, absorbido=(pe.ventaUids||[]).indexOf(ventaUid)>=0;
+      if(!propio && !absorbido) return;
+      if(pe.estado==='entregado' || absorbido || (pe.ventaUids||[]).length) r.quedan.push(pe._uid); else r.borrar.push(pe._uid); });
+    return r; };
+  window.__borrarPedidos = function(uids){ (uids||[]).forEach(u=>delPed(u)); };
    
    
    
