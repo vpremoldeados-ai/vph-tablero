@@ -9055,7 +9055,7 @@ function buildFilterTable(cfg){
      
     const trFinal=pe?String(pe.transporteFinal||'').trim():'';
     return { numero:'', fecha:(pe&&pe.fechaEntregado)||fViaje||hoyISO, transportista:transportista||trFinal||(pe&&pe.transporte&&pe.transporte!=='Sin asignar'?pe.transporte:'')||'',
-      pagoEnvio:(pe&&pe.pagoEnvio==='destino')?'destino':'origen', contactoEntrega:pe?String(pe.contactoEntrega||'').trim():'', dniEntrega:pe?String(pe.dniEntrega||'').replace(/\D/g,''):'', clienteNombre:v.cliente, clienteCuit:v.cuit||cli.cuit||'', clienteCondIva:v.condIva||cli.condIva||'', clienteTel:tel, domicilioEntrega:dom, items, valorDeclarado,
+      pagoEnvio:(pe&&pe.pagoEnvio==='destino')?'destino':'origen', contactoEntrega:pe?String(pe.contactoEntrega||'').trim():'', direccionTransporte:pe?String(pe.direccionTransporte||'').trim():'', dniEntrega:pe?String(pe.dniEntrega||'').replace(/\D/g,''):'', clienteNombre:v.cliente, clienteCuit:v.cuit||cli.cuit||'', clienteCondIva:v.condIva||cli.condIva||'', clienteTel:tel, domicilioEntrega:dom, items, valorDeclarado,
       ventaUid:v._uid||'', comprobanteAsoc:ref+' · '+fmtFecha(v.fecha) };
   }
   function menuImprimir(v){
@@ -23925,6 +23925,11 @@ function buildFilterTable(cfg){
    
    
    
+   
+   
+   
+   
+  function tandasCompartibles(r){ if(r.ud>0) return true; return !!(r.real && r.pallets.length && !(r.pallets.length===1 && r.pallets[0]===r.cant)); }
   function mixtosDe(pe, rows){
     if(!pe || !Array.isArray(pe.mixtos) || !pe.mixtos.length) return [];
     rows = rows || cargaRows(pe);
@@ -23939,7 +23944,7 @@ function buildFilterTable(cfg){
         const r=rows.find(rr=>rr.key===k && rr.j===j);
          
          
-        if(!r || r.ud<=0 || i<0 || i>=r.pallets.length) return;
+        if(!r || !tandasCompartibles(r) || i<0 || i>=r.pallets.length) return;
         const id=k+'#'+j+'#'+i;
         if(usados[id] || mm.some(y=>y.id===id)) return;
         mm.push({ id, k, j, i, u:r.pallets[i], row:r });
@@ -25413,6 +25418,7 @@ function buildFilterTable(cfg){
     const partes=['flete en '+(pe.pagoEnvio==='destino'?'DESTINO (lo paga el cliente)':'ORIGEN (factura a VPH)')];
     const cont=String(pe.contactoEntrega||'').trim() || (typeof contactoDefaultDe==='function' ? contactoDefaultDe(pe) : '');
     partes.push(cont ? 'coordinar con '+esc(cont) : '<span style="color:var(--amber)">falta con quién coordinar</span>');
+    { const dt=String(pe.direccionTransporte||'').trim(); partes.push(dt ? 'dejar la carga en '+esc(dt) : '<span style="color:var(--amber)">falta la dirección del transporte (dónde dejar la carga)</span>'); }
     const val=num(pe.valorDeclarado)||num(pe.valorMercaderia);
     if(val>0) partes.push('valor declarado $ '+nf(val));
     { const r=window.__docRecibe(pe.dniEntrega); partes.push(r.ok ? r.tipo+' '+esc(r.digitos) : '<span style="color:var(--amber)">falta el DNI o CUIT de quien recibe</span>'); }
@@ -25423,10 +25429,10 @@ function buildFilterTable(cfg){
    
   function normalizarDespacho(pe){
     const fin=String(pe.transporteFinal||'').trim();
-    if(!fin || norm(fin)===norm(pe.transporte)){ delete pe.transporteFinal; delete pe.pagoEnvio; delete pe.contactoEntrega; delete pe.valorDeclarado; delete pe.despachoListo; return pe; }
+    if(!fin || norm(fin)===norm(pe.transporte)){ delete pe.transporteFinal; delete pe.pagoEnvio; delete pe.contactoEntrega; delete pe.direccionTransporte; delete pe.valorDeclarado; delete pe.despachoListo; return pe; }
     pe.despachoListo = pe.despachoListo!==false;
     pe.transporteFinal=fin; pe.pagoEnvio=pe.pagoEnvio==='destino'?'destino':'origen';
-    pe.contactoEntrega=String(pe.contactoEntrega||'').trim(); pe.valorDeclarado=Math.max(0,num(pe.valorDeclarado)||0);
+    pe.contactoEntrega=String(pe.contactoEntrega||'').trim(); pe.direccionTransporte=String(pe.direccionTransporte||'').trim(); pe.valorDeclarado=Math.max(0,num(pe.valorDeclarado)||0);
     return pe;
   }
   function cargaDetalle(pe){
@@ -25443,10 +25449,10 @@ function buildFilterTable(cfg){
         : nProp===0 ? '<b>'+(nMix===1?'pallet mixto 🧩':nMix+' pallets mixtos 🧩')+'</b>'
         : '<b>'+nProp+' pallet'+(nProp!==1?'s':'')+' + '+nMix+' mixto'+(nMix!==1?'s':'')+' 🧩</b>';
       const cuerpo = !n ? '<span style="color:var(--muted)">sin cantidad</span>'
-        : r.ud>0 ? nf(r.cant)+' u en '+cab+' · '+r.pallets.map((u,i)=>comp[r.key+'#'+r.j+'#'+i]!=null?nf(u)+'🧩':nf(u)).join(' + ')
+        : tandasCompartibles(r) ? nf(r.cant)+' u en '+cab+' · '+r.pallets.map((u,i)=>comp[r.key+'#'+r.j+'#'+i]!=null?nf(u)+'🧩':nf(u)).join(' + ')
                  : nf(r.cant)+' u · <span style="color:var(--amber)">falta «unidades por pallet» en el catálogo</span>';
       return '<div class="pp-lin"><span class="pp-cod">'+esc(r.codigo||r.nombre||'—')+'</span> '+cuerpo
-        + (n&&r.ud>0 ? ' <span class="pp-org">'+(r.real?'armado':'sugerido')+'</span>' : '')
+        + (n&&tandasCompartibles(r) ? ' <span class="pp-org">'+(r.real?'armado':'sugerido')+'</span>' : '')
         + (r.ref ? '<div class="pp-ref">🧱 base reforzada: '+nf(r.ref.cant)+' '+esc(r.ref.codigo||r.ref.nombre)+' + '+nf(r.ref.neto)+' '+esc(r.codigo||r.nombre)+'</div>' : '')
         + '</div>';
     }).join('')
@@ -26166,7 +26172,7 @@ function buildFilterTable(cfg){
      
     const trFinal=String(pe.transporteFinal||'').trim();
     return { numero:'', fecha:fecha||pe.fechaEntregado||(fViaje?isoDeF(fViaje):'')||pe.fechaRequerida||hoyISO, transportista:trFinal||((pe.transporte&&pe.transporte!=='Sin asignar')?pe.transporte:''),
-      pagoEnvio:pe.pagoEnvio==='destino'?'destino':'origen', contactoEntrega:(String(pe.contactoEntrega||'').trim() || (trFinal ? contactoDefaultDe(pe) : '')),
+      pagoEnvio:pe.pagoEnvio==='destino'?'destino':'origen', contactoEntrega:(String(pe.contactoEntrega||'').trim() || (trFinal ? contactoDefaultDe(pe) : '')), direccionTransporte:(trFinal?String(pe.direccionTransporte||'').trim():''),
       dniEntrega:String(pe.dniEntrega||'').replace(/\D/g,''),
        
        
@@ -26265,7 +26271,7 @@ function buildFilterTable(cfg){
       items:restoItems, plan:planResto, estado:'pendiente'
     });
     if(pe.ventaUids) resto.ventaUids=pe.ventaUids.slice();
-    ['transporteFinal','pagoEnvio','contactoEntrega','despachoListo'].forEach(k=>{ if(pe[k]!==undefined) resto[k]=pe[k]; });
+    ['transporteFinal','pagoEnvio','contactoEntrega','direccionTransporte','despachoListo'].forEach(k=>{ if(pe[k]!==undefined) resto[k]=pe[k]; });
     return resto;
   }
   function abrirPartirPedido(pe){
@@ -26705,6 +26711,7 @@ function buildFilterTable(cfg){
               '<div class="cmp-field" style="flex:1 1 220px"><label>¿Quién paga el flete?</label><select id="pd-pago"><option value="origen"'+(pe.pagoEnvio!=='destino'?' selected':'')+'>VPH (en origen, se factura a VPH)</option><option value="destino"'+(pe.pagoEnvio==='destino'?' selected':'')+'>El cliente (en destino)</option></select></div>'+
               '<div class="cmp-field" style="flex:1 1 220px"><label>Valor declarado ($, para el seguro)</label><input id="pd-valor" inputmode="decimal" value="'+esc(valorDecl0>0?valorDecl0.toLocaleString('es-AR',{maximumFractionDigits:2}):'')+'" placeholder="Productos con IVA, sin el flete"></div>'+
               '<div class="cmp-field" style="flex:1 1 100%;border:1px dashed var(--border);border-radius:8px;padding:8px 10px"><label style="display:flex;gap:8px;align-items:flex-start;font-weight:700"><input type="checkbox" id="pd-listo" style="margin-top:3px"'+(editPed.despachoListo!==false?' checked':'')+'> <span>✅ Ya tengo todos los datos del despacho (valor declarado, con quién coordinar y teléfono)<br><span style="font-weight:400;color:var(--muted);font-size:11.5px">Si lo dejás SIN tildar, Gustavo no puede imprimir el remito y el viaje muestra «faltan datos». Tildalo cuando los tengas.</span></span></label></div>'+
+              '<div class="cmp-field" style="flex:1 1 100%"><label>📍 Dirección del transporte (dónde hay que DEJAR la carga) <span style="font-weight:400;color:var(--muted)">— distinta de la dirección de entrega final</span></label><input id="pd-dirtr" value="'+esc(pe.direccionTransporte||'')+'" placeholder="Depósito del transporte. Ej: Parque Industrial Polo 52, Mza 1 Lote 2, Pilar"></div>'+
               '<div class="cmp-field" style="flex:1 1 100%"><label>Coordinar la entrega con (nombre y teléfono)</label><input id="pd-contacto" value="'+esc(contacto0)+'" placeholder="Nombre y teléfono del comprador. Ej: Nombre Apellido — 351 0000000"></div>'+
             '</div></div></div>'+
         '<div class="cmp-field" id="pd-dni-box" style="grid-column:1/-1"'+(dniExigido(pe)?'':' hidden')+'><label>🪪 DNI de quien recibe, o CUIT si es una empresa <span style="font-weight:400;color:var(--muted)">(lo exige el transporte para entregar; sin esto no se imprime el remito)</span></label>'+
@@ -26736,6 +26743,7 @@ function buildFilterTable(cfg){
       const ef2=$('pd-final'); if(ef2) ef2.addEventListener('input',mostrarDni); }
     { const ep=$('pd-pago'); if(ep) ep.addEventListener('change',()=>{ editPed.pagoEnvio=ep.value; }); }
     { const ec=$('pd-contacto'); if(ec) ec.addEventListener('input',()=>{ editPed.contactoEntrega=ec.value; }); }
+    { const edt=$('pd-dirtr'); if(edt) edt.addEventListener('input',()=>{ editPed.direccionTransporte=edt.value; }); }
     { const ev=$('pd-valor'); if(ev) ev.addEventListener('input',()=>{ editPed.valorDeclarado=num(ev.value)||0; }); }
     $('pp-espera').addEventListener('change',()=>{ editPed.puedeEsperar=$('pp-espera').checked; if(editPed.puedeEsperar){ editPed.urgente=false; $('pp-urgente').checked=false; } });
     $('pp-singrua').addEventListener('change',()=>{ editPed.sinGrua=$('pp-singrua').checked; });
@@ -26830,7 +26838,7 @@ function buildFilterTable(cfg){
   function drawMixtos(){
     const cont=$('pp-mixtos'); if(!cont) return;
     const rows=cargaRows(editPed);
-    const tandas=[]; rows.forEach(r=>{ if(r.ud<=0) return; r.pallets.forEach((u,i)=> tandas.push({ id:r.key+'#'+r.j+'#'+i, k:r.key, j:r.j, i, u, row:r })); });
+    const tandas=[]; rows.forEach(r=>{ if(!tandasCompartibles(r)) return; r.pallets.forEach((u,i)=> tandas.push({ id:r.key+'#'+r.j+'#'+i, k:r.key, j:r.j, i, u, row:r })); });
      
      
     if(new Set(tandas.map(t=>t.k)).size<2){ cont.innerHTML=''; return; }
@@ -28428,6 +28436,8 @@ function buildFilterTable(cfg){
     return '<div style="margin-top:12px;border:2px solid #111;border-radius:4px;padding:8px 10px;font-size:11.5px;line-height:1.6">'+
       '<div style="font-weight:800;margin-bottom:3px">ENVÍO POR '+esc(String(obj.transportista).toUpperCase())+'</div>'+
       lineaPagoEnvio(obj)+
+      (String(obj.direccionTransporte||'').trim() ? '<div><b>Despachar en (depósito del transporte):</b> '+esc(String(obj.direccionTransporte).trim())+'</div>' : '')+
+      (String(obj.domicilioEntrega||'').trim() ? '<div><b>Dirección de entrega final:</b> '+esc(String(obj.domicilioEntrega).trim())+'</div>' : '')+
       (num(obj.valorDeclarado)>0 ? '<div><b>Valor declarado de la mercadería:</b> '+money(obj.valorDeclarado)+' (para el seguro del transporte).</div>' : '')+
        
        
@@ -28660,6 +28670,8 @@ function buildFilterTable(cfg){
           '</div>'+
           '<label style="'+lbl+'">Valor declarado de la mercadería <span style="font-weight:400;color:#888">(para el seguro del transporte)</span></label>'+
           '<input id="rem-valor" value="'+esc(obj.valorDeclarado?num(obj.valorDeclarado).toLocaleString('es-AR',{maximumFractionDigits:2}):'')+'" placeholder="Ej: 1.500.000" style="'+inp+'">'+
+          '<label style="'+lbl+'">📍 Dirección del transporte <span style="font-weight:400;color:#888">(dónde se DEJA la carga; distinta de la entrega final)</span></label>'+
+          '<input id="rem-dirtr" value="'+esc(obj.direccionTransporte||'')+'" placeholder="Ej: Parque Industrial Polo 52, Pilar" style="'+inp+'">'+
           '<label style="'+lbl+'">Coordinar la entrega con <span style="font-weight:400;color:#888">(nombre y teléfono; vacío = el cliente)</span></label>'+
           '<input id="rem-contacto" value="'+esc(obj.contactoEntrega||'')+'" placeholder="Ej: Nombre Apellido — 351 0000000" style="'+inp+'">'+
           '<label style="'+lbl+'">🪪 DNI de quien recibe, o CUIT si es una empresa <span style="font-weight:400;color:#b91c1c">(obligatorio: el transporte lo exige para entregar)</span></label>'+
@@ -28676,6 +28688,7 @@ function buildFilterTable(cfg){
         obj.comprobanteAsoc = labelVentas(uid);
         const campoValor=ov.querySelector('#rem-valor'); if(campoValor) obj.valorDeclarado=num(campoValor.value)||0;
         const campoCont=ov.querySelector('#rem-contacto'); if(campoCont) obj.contactoEntrega=campoCont.value.trim();
+        const campoDt=ov.querySelector('#rem-dirtr'); if(campoDt) obj.direccionTransporte=campoDt.value.trim();
         const campoDni=ov.querySelector('#rem-dni'); if(campoDni) obj.dniEntrega=dniDigitos(campoDni.value); };
       ov.querySelectorAll('button[data-re]').forEach(b=> b.onclick=()=>{
         const r=yaEmitidos[+b.dataset.re]; ov.remove();
@@ -29341,7 +29354,7 @@ function buildFilterTable(cfg){
       cliente:o.clienteNombre||'', clienteCuit:o.clienteCuit||'', clienteCondIva:o.clienteCondIva||'',
       clienteTel:o.clienteTel||'', domicilioEntrega:o.domicilioEntrega||'', transportista:o.transportista||'',
       ventaUid:o.ventaUid||'', comprobante:o.comprobanteAsoc||'', pedidoUid:o.pedidoUid||'', valorDeclarado:num(o.valorDeclarado)||0,
-      pagoEnvio:o.pagoEnvio==='destino'?'destino':'origen', contactoEntrega:String(o.contactoEntrega||'').trim(), dniEntrega:String(o.dniEntrega||'').replace(/\D/g,''),
+      pagoEnvio:o.pagoEnvio==='destino'?'destino':'origen', contactoEntrega:String(o.contactoEntrega||'').trim(), direccionTransporte:String(o.direccionTransporte||'').trim(), dniEntrega:String(o.dniEntrega||'').replace(/\D/g,''),
       items:(o.items||[]).map(it=>({codigo:it.codigo||'', desc:it.desc||'', cant:num(it.cant), pallets:(it.pallets||null)})),
       usuario:u, ts:new Date().toISOString() };
   }
@@ -29357,7 +29370,7 @@ function buildFilterTable(cfg){
     return { numero:r.numero||'', numeroInt:r.numeroInt, fecha:r.fecha||'', transportista:r.transportista||'',
       clienteNombre:r.cliente||'', clienteCuit:r.clienteCuit||'', clienteCondIva:r.clienteCondIva||'',
       clienteTel:r.clienteTel||'', domicilioEntrega:domicilioReimpresion(r), ventaUid:r.ventaUid||'', valorDeclarado:num(r.valorDeclarado)||0,
-      pagoEnvio:r.pagoEnvio==='destino'?'destino':'origen', contactoEntrega:String(r.contactoEntrega||'').trim(), dniEntrega:String(r.dniEntrega||'').replace(/\D/g,''),
+      pagoEnvio:r.pagoEnvio==='destino'?'destino':'origen', contactoEntrega:String(r.contactoEntrega||'').trim(), direccionTransporte:String(r.direccionTransporte||'').trim(), dniEntrega:String(r.dniEntrega||'').replace(/\D/g,''),
       comprobanteAsoc:r.comprobante||'', pedidoUid:r.pedidoUid||'', items:(r.items||[]).slice(), yaEmitido:true };
   };
 
@@ -29469,6 +29482,7 @@ function buildFilterTable(cfg){
          
          
         campo('Valor declarado (para el seguro del transporte)','<input id="rmt-valor" value="'+esc(r.valorDeclarado?numAR(r.valorDeclarado).toLocaleString('es-AR',{maximumFractionDigits:2}):'')+'" placeholder="Ej: 1.500.000">')+
+        campo('📍 Dirección del transporte (dónde se deja la carga)','<input id="rmt-dirtr" value="'+esc(r.direccionTransporte||'')+'" placeholder="Depósito del transporte; vacío = no aplica">','col2')+
         campo('Coordinar la entrega con (nombre y teléfono)','<input id="rmt-contacto" value="'+esc(r.contactoEntrega||'')+'" placeholder="Vacío = el cliente">','col2')+
         campo('🪪 DNI de quien recibe, o CUIT si es empresa','<input id="rmt-dni" inputmode="numeric" value="'+esc(r.dniEntrega||'')+'" placeholder="DNI o CUIT">')+
         campo('Pago del envío','<select id="rmt-pago"><option value="origen"'+(r.pagoEnvio!=='destino'?' selected':'')+'>VPH — pago en origen</option>'+
@@ -29489,6 +29503,7 @@ function buildFilterTable(cfg){
     { const ev=$('rmt-valor'); if(ev) ev.addEventListener('input',()=>{ editando.valorDeclarado=numAR(ev.value)||0; }); }
     { const ep=$('rmt-pago'); if(ep) ep.addEventListener('change',()=>{ editando.pagoEnvio=ep.value; }); }
     { const ec=$('rmt-contacto'); if(ec) ec.addEventListener('input',()=>{ editando.contactoEntrega=ec.value; }); }
+    { const edt=$('rmt-dirtr'); if(edt) edt.addEventListener('input',()=>{ editando.direccionTransporte=edt.value; }); }
     { const ed=$('rmt-dni'); if(ed) ed.addEventListener('input',()=>{ editando.dniEntrega=ed.value.replace(/\D/g,''); }); }
     $('rmt-venta').addEventListener('change',()=>{
       const uid=$('rmt-venta').value; editando.ventaUid=uid;

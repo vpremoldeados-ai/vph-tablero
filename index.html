@@ -23606,6 +23606,11 @@ function buildFilterTable(cfg){
   // Devuelve los grupos VÁLIDOS: 2+ tandas existentes, de productos con udPorPallet, sin repetir una
   // tanda entre grupos (se contaría dos veces: gana el primero). Una referencia rota —el plan cambió,
   // el producto salió del pedido— se descarta sola, sin romper nada.
+  // ¿Las tandas de esta fila son pallets REALES que se pueden compartir? Con udPorPallet cargado, siempre.
+  // Sin él (un renglón libre, ej. «Chapas» que no está en el catálogo) solo si alguien ARMÓ el plan a mano
+  // en varias tandas (09/12, Marcelo: las 24 chapas van repartidas en los pallets de los cubos). Igual criterio
+  // que `planEsReal` del remito: un único bulto con toda la cantidad no es un pallet.
+  function tandasCompartibles(r){ if(r.ud>0) return true; return !!(r.real && r.pallets.length && !(r.pallets.length===1 && r.pallets[0]===r.cant)); }
   function mixtosDe(pe, rows){
     if(!pe || !Array.isArray(pe.mixtos) || !pe.mixtos.length) return [];
     rows = rows || cargaRows(pe);
@@ -23620,7 +23625,7 @@ function buildFilterTable(cfg){
         const r=rows.find(rr=>rr.key===k && rr.j===j);
         // Sin udPorPallet la "tanda" es el bulto entero (planStd cae a [cant]): no es un pallet real
         // que se pueda compartir — mismo criterio que planEsReal en el remito.
-        if(!r || r.ud<=0 || i<0 || i>=r.pallets.length) return;
+        if(!r || !tandasCompartibles(r) || i<0 || i>=r.pallets.length) return;
         const id=k+'#'+j+'#'+i;
         if(usados[id] || mm.some(y=>y.id===id)) return;
         mm.push({ id, k, j, i, u:r.pallets[i], row:r });
@@ -25202,10 +25207,10 @@ function buildFilterTable(cfg){
         : nProp===0 ? '<b>'+(nMix===1?'pallet mixto 🧩':nMix+' pallets mixtos 🧩')+'</b>'
         : '<b>'+nProp+' pallet'+(nProp!==1?'s':'')+' + '+nMix+' mixto'+(nMix!==1?'s':'')+' 🧩</b>';
       const cuerpo = !n ? '<span style="color:var(--muted)">sin cantidad</span>'
-        : r.ud>0 ? nf(r.cant)+' u en '+cab+' · '+r.pallets.map((u,i)=>comp[r.key+'#'+r.j+'#'+i]!=null?nf(u)+'🧩':nf(u)).join(' + ')
+        : tandasCompartibles(r) ? nf(r.cant)+' u en '+cab+' · '+r.pallets.map((u,i)=>comp[r.key+'#'+r.j+'#'+i]!=null?nf(u)+'🧩':nf(u)).join(' + ')
                  : nf(r.cant)+' u · <span style="color:var(--amber)">falta «unidades por pallet» en el catálogo</span>';
       return '<div class="pp-lin"><span class="pp-cod">'+esc(r.codigo||r.nombre||'—')+'</span> '+cuerpo
-        + (n&&r.ud>0 ? ' <span class="pp-org">'+(r.real?'armado':'sugerido')+'</span>' : '')
+        + (n&&tandasCompartibles(r) ? ' <span class="pp-org">'+(r.real?'armado':'sugerido')+'</span>' : '')
         + (r.ref ? '<div class="pp-ref">🧱 base reforzada: '+nf(r.ref.cant)+' '+esc(r.ref.codigo||r.ref.nombre)+' + '+nf(r.ref.neto)+' '+esc(r.codigo||r.nombre)+'</div>' : '')
         + '</div>';
     }).join('')
@@ -26669,7 +26674,7 @@ function buildFilterTable(cfg){
   function drawMixtos(){
     const cont=$('pp-mixtos'); if(!cont) return;
     const rows=cargaRows(editPed);
-    const tandas=[]; rows.forEach(r=>{ if(r.ud<=0) return; r.pallets.forEach((u,i)=> tandas.push({ id:r.key+'#'+r.j+'#'+i, k:r.key, j:r.j, i, u, row:r })); });
+    const tandas=[]; rows.forEach(r=>{ if(!tandasCompartibles(r)) return; r.pallets.forEach((u,i)=> tandas.push({ id:r.key+'#'+r.j+'#'+i, k:r.key, j:r.j, i, u, row:r })); });
     // Con un solo producto no hay nada que mezclar (repartir un producto entre pallets ya lo hace el
     // plan de arriba) — la sección ni aparece, para no ensuciar el form del caso común.
     if(new Set(tandas.map(t=>t.k)).size<2){ cont.innerHTML=''; return; }
