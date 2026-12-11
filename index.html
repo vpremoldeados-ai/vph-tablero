@@ -11642,7 +11642,7 @@ function buildFilterTable(cfg){
       // el campo, así que se asume igual que en la proyección (si no, caerían en "Sin asignar" y el
       // saldo por cuenta no cerraría justo donde importa).
       if(f && (f>desde || (f===desde && _anMs>0 && c.movTs && new Date(c.movTs).getTime()>_anMs)) && f<=hoyISO){ const propio=c.tipo==='emitido'; const sg=propio?-1:1;
-        M.push({fecha:f, signo:sg, monto:num(c.monto), concepto:(propio?'Cheque pagado · ':'Cheque cobrado · ')+(c.entidad||'—'), tipo:'cheque', cuenta:c.cuenta||(propio?chequera():'')}); } });
+        M.push({fecha:f, signo:sg, monto:num(c.monto), concepto:(propio?'Cheque pagado · ':'Cheque cobrado · ')+(c.entidad||'—'), tipo:'cheque', cuenta:c.cuenta||(propio?chequera():cuentaDepositos())}); } });
     // Los COSTOS FIJOS ya se cargan en Compras (categorías "COSTO FIJO" / "Mano de Obra"), así que sus
     // pagos YA entraron en el bloque de compras de arriba. Sumarlos otra vez acá los contaría DOS VECES.
     // (La página "Costos Fijos" es solo una vista de esas mismas compras.)
@@ -11709,6 +11709,14 @@ function buildFilterTable(cfg){
     const q=String(window.__param?window.__param('cuentaChequera','Banco Macro VPH'):'Banco Macro VPH').trim().toLowerCase();
     if(!q) return '';
     const a=ancla(); return (a?cuentasDe(a):[]).map(c=>c.nombre).find(n=>String(n||'').trim().toLowerCase()===q) || ''; }
+  // Cuenta donde se ACREDITAN los cheques de terceros (depositados o en custodia del banco). 11/12, Marcelo:
+  // "todos los e-cheq depositados o en custodia se van a acreditar en Macro VPH". Si el cheque no trae
+  // cuenta cargada se asume esta (igual que la chequera con los propios); sin eso caía en "Sin asignar" y
+  // el saldo de Macro VPH quedaba corto. Solo vale si el nombre matchea una cuenta declarada en Caja.
+  function cuentaDepositos(){
+    const q=String(window.__param?window.__param('cuentaDepositos','Banco Macro VPH'):'Banco Macro VPH').trim().toLowerCase();
+    if(!q) return '';
+    const a=ancla(); return (a?cuentasDe(a):[]).map(c=>c.nombre).find(n=>String(n||'').trim().toLowerCase()===q) || ''; }
 
   // ---------- Proyección: eventos futuros (o vencidos pendientes) por fecha ----------
   // Sin doble conteo: a la venta/compra por cobrar/pagar le resto los cheques pendientes ligados a ella.
@@ -11770,7 +11778,7 @@ function buildFilterTable(cfg){
       // con certeza de dónde sale la plata (una compra o una venta se pueden pagar/cobrar por donde sea).
       // Los propios viejos se cargaron antes de que existiera el campo, así que se asume la chequera.
       E.push({fecha:f, signo:sg, monto:num(c.monto), tipo:'cheque', propio,
-        cuenta: c.cuenta || (propio?chequera():''), cuentaAsumida: propio && !c.cuenta,
+        cuenta: c.cuenta || (propio?chequera():cuentaDepositos()), cuentaAsumida: !c.cuenta,
         key:'ch_'+c._uid, chUid:c._uid, enMano:!propio && c.estado==='cartera', quien:c.entidad||'—', det:(propio?'Cheque propio':'Cheque en cartera')+(c.numero?' N° '+c.numero:''),
         concepto:(propio?'Cheque a pagar · ':'Cheque a cobrar · ')+(c.entidad||'—')}); });
     ventas.forEach(v=>{ if(v.tipoComprobante==='Nota de Crédito') return; const saldo=num(calcV(v).saldo);
@@ -12947,7 +12955,7 @@ function buildFilterTable(cfg){
         concepto: 'Resumen VISA del ' + fmtFecha(g.fecha) + ' (' + g.n + ' débito' + (g.n > 1 ? 's' : '') + ')',
         accion: g.debitado ? null : { tipo: 'debitar', items: g.items, texto: 'Marcar DEBITADO el resumen VISA del ' + fmtFecha(g.fecha) + ' (' + g.n + ' débitos)' } }); });
     cheques.forEach(c => {
-      const propio = c.tipo === 'emitido'; const cta = c.cuenta || (propio ? chequera() : '');
+      const propio = c.tipo === 'emitido'; const cta = c.cuenta || (propio ? chequera() : cuentaDepositos());
       if (cta && cta !== cuenta) return; const v = String(c.fechaVencimiento || '').slice(0, 10) || hoyISO;
       if (c.estado === 'cobrado') { const f = String(c.fechaMov || v).slice(0, 10);
         C.push({ id: 'ch_' + c._uid, tipo: 'cheque', signo: propio ? -1 : 1, monto: num(c.monto), fecha: f, desde: isoDia(f, -5), hasta: isoDia(f, 5), registrado: true, concepto: (propio ? 'Cheque pagado · ' : 'Cheque cobrado · ') + (c.entidad || '—') + (c.numero ? ' N° ' + c.numero : '') }); return; }
@@ -15805,6 +15813,7 @@ function buildFilterTable(cfg){
     {g:'Finanzas', k:'viumiCom12', l:'VIUMI: comisión 12 cuotas (%)', def:22.59, t:'num', hint:'Sin IVA, sobre el monto bruto.'},
     {g:'Finanzas',   k:'dolarOficial', l:'Dólar oficial (para los consumos en dólares de la VISA)', def:1579, t:'num', hint:'Cotización con la que se pasan a pesos los consumos en dólares del resumen VISA al cargarlos como compra (se pagan comprando dólares desde Banco Macro MAV 2 días antes del vencimiento). Se puede corregir en el momento de cargarlos.'},
     {g:'Finanzas',   k:'cajaColchon', l:'Colchón mínimo de caja', def:2000000, t:'num', hint:'Cuánta plata querés que quede en la cuenta DESPUÉS de pagar un e-cheq. Al armar un pago con e-cheqs propios, el Tablero mira la cuenta de la chequera el día de cada vencimiento y avisa si el saldo queda por debajo de este número. Subilo en los meses cargados (sueldos, aguinaldo) y bajalo si te resulta muy conservador. En 0 solo avisa cuando la cuenta queda en rojo.'},
+    {g:'Finanzas',   k:'cuentaDepositos', l:'Cuenta donde se acreditan los cheques de terceros', def:'Banco Macro VPH', t:'txt', hint:'Los e-cheqs de clientes que depositás (o que están en custodia del banco) se acreditan SIEMPRE en esta cuenta. Si un cheque no trae cuenta cargada, Caja asume esta, así no queda en «Sin asignar» y el saldo de la cuenta cierra.'},
     {g:'Finanzas',   k:'cuentaChequera', l:'Cuenta de la que salen los cheques propios', def:'Banco Macro VPH', t:'txt', hint:'Un cheque propio se debita SIEMPRE de esta cuenta, así que el Tablero puede avisarte si ese día no va a haber fondos ahí. Se propone sola al cargar un cheque propio; si usás más de una chequera, cambiala a mano en cada cheque.'},
     {g:'Finanzas',   k:'tarjetaCuenta', l:'Cuenta de la que se debita la tarjeta VISA', def:'Banco Macro VPH', t:'txt', hint:'El resumen de la tarjeta se debita de esta cuenta. Al pagar una compra con «VISA / Tarjeta» se propone sola, junto con la fecha del débito (primer día hábil del mes siguiente) — las dos quedan editables en cada pago.'},
     // SUELDOS — los mismos divisores y factores que usa la planilla de liquidación. Están acá y no en
