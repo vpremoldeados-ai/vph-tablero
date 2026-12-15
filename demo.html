@@ -3165,7 +3165,7 @@ const PAGES = [
   { id:'libroiva', nombre:'Libro IVA', ico:'📚' }
 ];
  
-const PERMISOS = { produccion: ['prodent','asistencia'] };
+const PERMISOS = { produccion: ['prodent','asistencia','remitos'] };
  
  
  
@@ -12033,7 +12033,7 @@ function buildFilterTable(cfg){
        
        
       if(f && (f>desde || (f===desde && _anMs>0 && c.movTs && new Date(c.movTs).getTime()>_anMs)) && f<=hoyISO){ const propio=c.tipo==='emitido'; const sg=propio?-1:1;
-        M.push({fecha:f, signo:sg, monto:num(c.monto), concepto:(propio?'Cheque pagado · ':'Cheque cobrado · ')+(c.entidad||'—'), tipo:'cheque', cuenta:c.cuenta||(propio?chequera():'')}); } });
+        M.push({fecha:f, signo:sg, monto:num(c.monto), concepto:(propio?'Cheque pagado · ':'Cheque cobrado · ')+(c.entidad||'—'), tipo:'cheque', cuenta:c.cuenta||(propio?chequera():cuentaDepositos())}); } });
      
      
      
@@ -12100,6 +12100,14 @@ function buildFilterTable(cfg){
     const q=String(window.__param?window.__param('cuentaChequera','Banco Macro VPH'):'Banco Macro VPH').trim().toLowerCase();
     if(!q) return '';
     const a=ancla(); return (a?cuentasDe(a):[]).map(c=>c.nombre).find(n=>String(n||'').trim().toLowerCase()===q) || ''; }
+   
+   
+   
+   
+  function cuentaDepositos(){
+    const q=String(window.__param?window.__param('cuentaDepositos','Banco Macro VPH'):'Banco Macro VPH').trim().toLowerCase();
+    if(!q) return '';
+    const a=ancla(); return (a?cuentasDe(a):[]).map(c=>c.nombre).find(n=>String(n||'').trim().toLowerCase()===q) || ''; }
 
    
    
@@ -12161,7 +12169,7 @@ function buildFilterTable(cfg){
        
        
       E.push({fecha:f, signo:sg, monto:num(c.monto), tipo:'cheque', propio,
-        cuenta: c.cuenta || (propio?chequera():''), cuentaAsumida: propio && !c.cuenta,
+        cuenta: c.cuenta || (propio?chequera():cuentaDepositos()), cuentaAsumida: !c.cuenta,
         key:'ch_'+c._uid, chUid:c._uid, enMano:!propio && c.estado==='cartera', quien:c.entidad||'—', det:(propio?'Cheque propio':'Cheque en cartera')+(c.numero?' N° '+c.numero:''),
         concepto:(propio?'Cheque a pagar · ':'Cheque a cobrar · ')+(c.entidad||'—')}); });
     ventas.forEach(v=>{ if(v.tipoComprobante==='Nota de Crédito') return; const saldo=num(calcV(v).saldo);
@@ -13338,7 +13346,7 @@ function buildFilterTable(cfg){
         concepto: 'Resumen VISA del ' + fmtFecha(g.fecha) + ' (' + g.n + ' débito' + (g.n > 1 ? 's' : '') + ')',
         accion: g.debitado ? null : { tipo: 'debitar', items: g.items, texto: 'Marcar DEBITADO el resumen VISA del ' + fmtFecha(g.fecha) + ' (' + g.n + ' débitos)' } }); });
     cheques.forEach(c => {
-      const propio = c.tipo === 'emitido'; const cta = c.cuenta || (propio ? chequera() : '');
+      const propio = c.tipo === 'emitido'; const cta = c.cuenta || (propio ? chequera() : cuentaDepositos());
       if (cta && cta !== cuenta) return; const v = String(c.fechaVencimiento || '').slice(0, 10) || hoyISO;
       if (c.estado === 'cobrado') { const f = String(c.fechaMov || v).slice(0, 10);
         C.push({ id: 'ch_' + c._uid, tipo: 'cheque', signo: propio ? -1 : 1, monto: num(c.monto), fecha: f, desde: isoDia(f, -5), hasta: isoDia(f, 5), registrado: true, concepto: (propio ? 'Cheque pagado · ' : 'Cheque cobrado · ') + (c.entidad || '—') + (c.numero ? ' N° ' + c.numero : '') }); return; }
@@ -16179,6 +16187,7 @@ function buildFilterTable(cfg){
     {g:'Finanzas', k:'viumiCom12', l:'VIUMI: comisión 12 cuotas (%)', def:22.59, t:'num', hint:'Sin IVA, sobre el monto bruto.'},
     {g:'Finanzas',   k:'dolarOficial', l:'Dólar oficial (para los consumos en dólares de la VISA)', def:1579, t:'num', hint:'Cotización con la que se pasan a pesos los consumos en dólares del resumen VISA al cargarlos como compra (se pagan comprando dólares desde Banco Macro MAV 2 días antes del vencimiento). Se puede corregir en el momento de cargarlos.'},
     {g:'Finanzas',   k:'cajaColchon', l:'Colchón mínimo de caja', def:2000000, t:'num', hint:'Cuánta plata querés que quede en la cuenta DESPUÉS de pagar un e-cheq. Al armar un pago con e-cheqs propios, el Tablero mira la cuenta de la chequera el día de cada vencimiento y avisa si el saldo queda por debajo de este número. Subilo en los meses cargados (sueldos, aguinaldo) y bajalo si te resulta muy conservador. En 0 solo avisa cuando la cuenta queda en rojo.'},
+    {g:'Finanzas',   k:'cuentaDepositos', l:'Cuenta donde se acreditan los cheques de terceros', def:'Banco Macro VPH', t:'txt', hint:'Los e-cheqs de clientes que depositás (o que están en custodia del banco) se acreditan SIEMPRE en esta cuenta. Si un cheque no trae cuenta cargada, Caja asume esta, así no queda en «Sin asignar» y el saldo de la cuenta cierra.'},
     {g:'Finanzas',   k:'cuentaChequera', l:'Cuenta de la que salen los cheques propios', def:'Banco Macro VPH', t:'txt', hint:'Un cheque propio se debita SIEMPRE de esta cuenta, así que el Tablero puede avisarte si ese día no va a haber fondos ahí. Se propone sola al cargar un cheque propio; si usás más de una chequera, cambiala a mano en cada cheque.'},
     {g:'Finanzas',   k:'tarjetaCuenta', l:'Cuenta de la que se debita la tarjeta VISA', def:'Banco Macro VPH', t:'txt', hint:'El resumen de la tarjeta se debita de esta cuenta. Al pagar una compra con «VISA / Tarjeta» se propone sola, junto con la fecha del débito (primer día hábil del mes siguiente) — las dos quedan editables en cada pago.'},
      
@@ -23958,6 +23967,25 @@ function buildFilterTable(cfg){
      
     const mix=mixtosDe(pe, rows); mix.forEach(g=>{ pallets-=(g.length-1); });
     return { pallets, peso, mixtos:mix.length }; }
+   
+   
+   
+   
+   
+   
+   
+  function apiladosDe(pe, fis){
+    if(fis==null) fis=totCarga(pe).pallets;
+    return Math.max(0, Math.min(Math.round(num(pe&&pe.apilados)), fis));
+  }
+   
+   
+  function posicionesCamion(peds){
+    peds=(peds||[]).filter(Boolean);
+    let fis=0, ap=0; peds.forEach(p=>{ const f=totCarga(p).pallets; fis+=f; ap+=apiladosDe(p,f); });
+    if(peds.length<2) return fis;
+    return fis-Math.min(ap, Math.floor(fis/2));
+  }
 
    
   function render(){
@@ -25475,10 +25503,12 @@ function buildFilterTable(cfg){
     v.peds.forEach(p=>{ const pal=totCarga(p).pallets; (pal>cap ? solos : entran).push({p, pal}); });
     entran.sort((a,b)=>b.pal-a.pal);                     
     const bins=[];
+     
+     
     entran.forEach(({p,pal})=>{
-      let bin=bins.find(b=>b.pallets+pal<=cap);
+      let bin=bins.find(b=>posicionesCamion(b.peds.concat([p]))<=cap);
       if(!bin){ bin={peds:[], pallets:0}; bins.push(bin); }
-      bin.peds.push(p); bin.pallets+=pal;
+      bin.peds.push(p); bin.pallets=posicionesCamion(bin.peds);
     });
     return { bins, solos:solos.map(x=>x.p) };
   }
@@ -25591,15 +25621,19 @@ function buildFilterTable(cfg){
       const k=dia+'||'+tr+'||'+nv; g[k]=g[k]||{dia, tr, nv, peds:[], pallets:0, peso:0};
       const t=totCarga(p); g[k].peds.push(p); g[k].pallets+=t.pallets; g[k].peso+=t.peso; });
      
+     
+    Object.values(g).forEach(v=>{ v.pallets=posicionesCamion(v.peds); });
+     
     const porDiaTransporte={};
     Object.values(g).forEach(v=>{ const k=v.dia+'||'+v.tr; if(!porDiaTransporte[k]) porDiaTransporte[k]=[]; porDiaTransporte[k].push(v); });
     const gNormalizado={};
     Object.entries(porDiaTransporte).forEach(([dtKey, grupo])=>{
-      const cap=capacidadDe(grupo[0].tr), totalPal=grupo.reduce((a,v)=>a+v.pallets,0);
+      const cap=capacidadDe(grupo[0].tr), totalPal=posicionesCamion(grupo.reduce((a,v)=>a.concat(v.peds),[]));
       if(cap>0 && totalPal<=cap) {
          
         const v1={dia:grupo[0].dia, tr:grupo[0].tr, nv:1, peds:[], pallets:0, peso:0};
-        grupo.forEach(v=>{ v1.peds.push(...v.peds); v1.pallets+=v.pallets; v1.peso+=v.peso; });
+        grupo.forEach(v=>{ v1.peds.push(...v.peds); v1.peso+=v.peso; });
+        v1.pallets=posicionesCamion(v1.peds);
         gNormalizado[dtKey+'||1']=v1;
       } else {
          
@@ -25676,6 +25710,11 @@ function buildFilterTable(cfg){
     cont.querySelectorAll('button[data-vmover]').forEach(btn=> btn.onclick=()=>{
       const p=pedidos.find(x=>x._uid===btn.dataset.vmover); if(p) abrirEditarViaje([p], p.transporte);
     });
+     
+    cont.querySelectorAll('button[data-vapil]').forEach(btn=> btn.onclick=()=>{
+      const p=pedidos.find(x=>x._uid===btn.dataset.vapil), v=viajes[+btn.dataset.vapilv];
+      if(p && v && pedirApilados(p, v)) render();
+    });
     bindAccionesPedido(cont);    
      
      
@@ -25720,6 +25759,7 @@ function buildFilterTable(cfg){
     function trjViaje(v,vi){
       const cap=capacidadDe(v.tr), libre=cap>0?(cap-v.pallets):0, pct=cap>0?Math.min(100, v.pallets/cap*100):0;
       const excede=cap>0&&v.pallets>cap;
+      const fis=v.peds.reduce((a,p)=>a+totCarga(p).pallets,0), apil=fis-v.pallets;    
       const col = excede?'var(--red)' : (cap>0&&libre<=0?'var(--green)' : (cap>0?'var(--amber)':'var(--muted)'));
       const estado = cap<=0 ? '<span style="color:var(--muted)">sin capacidad configurada (⚙️ Parámetros)</span>'
         : excede ? '<b style="color:var(--red)">⚠️ se pasa por '+(v.pallets-cap)+' pallet'+((v.pallets-cap)!==1?'s':'')+' — hay que dividir el viaje</b>'
@@ -25757,6 +25797,8 @@ function buildFilterTable(cfg){
         '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;font-size:12px;color:var(--muted)">'+estado+
           (v.peso>0?'<span>· '+(Math.round(v.peso/100)/10)+' t</span>':'')+
           '<span>· '+v.peds.length+' cliente'+(v.peds.length!==1?'s':'')+'</span>'+
+           
+          (apil>0?'<span style="color:var(--blue);font-weight:700" title="Estos pallets van uno encima de otro y comparten posición en el camión">· 🥞 '+apil+' apilado'+(apil!==1?'s':'')+' ('+fis+' pallets físicos)</span>':'')+
           
 
           '<button class="cmp-rowbtn" data-vedit="'+vi+'" title="Cambiarle el día y/o el transportista a TODOS los clientes de este camión" style="margin-left:auto">✎ Editar camión</button>'+
@@ -25766,11 +25808,13 @@ function buildFilterTable(cfg){
         '<div style="margin-top:6px;font-size:12.5px">'+v.peds.map(p=>{ const t=totCarga(p), d=dirPed(p), seco=chequeoSeco(p, v.f);
            
           return '<div draggable="true" data-arr="'+esc(p._uid)+'" title="Arrastrá para moverlo a otro viaje" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:3px 0;border-top:1px dashed var(--border);cursor:grab"><span style="color:var(--muted)">⠿</span><span style="flex:1;min-width:130px">'+(p.urgente?'<b style="color:var(--red)">🔥 URGENTE</b> ':'')+esc(p.cliente||'—')+(p.sinGrua?' <span class="pe-singrua">🚚 SIN GRÚA</span>':'')+(d?' <span style="color:var(--muted)">· '+esc(d)+'</span>':'')+'</span><span style="color:var(--muted);white-space:nowrap">'+(t.pallets?t.pallets+' pal':'—')+'</span>'+
+            (apiladosDe(p,t.pallets)>0?'<span style="color:var(--blue);font-size:11px;font-weight:700;white-space:nowrap" title="Viaja apilado sobre un pallet de otro cliente: no ocupa lugar propio">🥞 '+apiladosDe(p,t.pallets)+' apilado'+(apiladosDe(p,t.pallets)!==1?'s':'')+'</span>':'')+
              
              
              
             
 
+            (p.estado!=='entregado' && v.peds.length>=2 && t.pallets>0?'<button class="cmp-rowbtn" data-vapil="'+esc(p._uid)+'" data-vapilv="'+vi+'" title="Marcar pallets de '+esc(p.cliente||'')+' que van APILADOS sobre pallets de otro cliente de este camión: no ocupan lugar propio" style="flex:0 0 auto">🥞 Apilar</button>':'')+
             (p.estado!=='entregado'?'<button class="cmp-rowbtn" data-vmover="'+esc(p._uid)+'" title="Cambiar el día y/o el transportista SOLO de '+esc(p.cliente||'')+' (sale de este camión)" style="flex:0 0 auto">🔀 Mover</button><button class="cmp-rowbtn" data-pact="edit" data-id="'+esc(p._uid)+'" title="Abrir el pedido completo para editarlo" style="flex:0 0 auto">✎ Editar</button>':'')+
             (p.estado!=='entregado'&&pedidosUnibles(p).length?'<button class="cmp-rowbtn" data-pact="unir" data-id="'+esc(p._uid)+'" title="Unirle el otro pedido de '+esc(p.cliente||'')+': un solo viaje y un solo remito" style="flex:0 0 auto">➕ Unir</button>':'')+
             (p.estado!=='entregado'?'<button class="cmp-rowbtn" data-pact="entregar" data-id="'+esc(p._uid)+'" title="Marcar entregado el pedido de '+esc(p.cliente||'')+' — descuenta stock" style="flex:0 0 auto">✓ Entregado</button>':'')+
@@ -25863,6 +25907,32 @@ function buildFilterTable(cfg){
     p.viajePrioridad=val;
     const c=fb(); if(c&&c.db) c.FS.setDoc(c.FS.doc(c.db,'vph_pedidos',p._uid), {viajePrioridad:val}, {merge:true}).catch(e=>alert('Error al guardar el orden: '+e.message));
   }
+  
+
+  function guardarApilados(p, n){
+    p.apilados=n;
+    const c=fb(); if(c&&c.db) c.FS.setDoc(c.FS.doc(c.db,'vph_pedidos',p._uid), {apilados:n}, {merge:true}).catch(e=>alert('Error al guardar los pallets apilados: '+e.message));
+    return true;
+  }
+  function pedirApilados(p, v){
+    if(!p || !v || !Array.isArray(v.peds)) return false;
+    const fisP=totCarga(p).pallets, fisV=v.peds.reduce((a,x)=>a+totCarga(x).pallets,0);
+    const actual=apiladosDe(p, fisP);
+    const deOtros=v.peds.reduce((a,x)=> a+(x._uid===p._uid ? 0 : apiladosDe(x)), 0);
+    const tope=Math.max(0, Math.min(fisP, Math.floor(fisV/2)-deOtros));
+    if(v.peds.length<2){ alert('Apilar es entre clientes distintos del mismo camión: acá hay uno solo.'); return false; }
+    if(tope<=0 && actual===0){ alert('No hay dónde apilar: en este camión ya está apilada la mitad de los pallets, que es el máximo (una posición lleva 2 como mucho).'); return false; }
+    const r=prompt('¿Cuántos pallets de '+(p.cliente||'este cliente')+' van APILADOS sobre pallets de otro cliente de este camión?\n\n'+
+      'Tiene '+fisP+' pallet'+(fisP!==1?'s':'')+' y podés apilar hasta '+Math.max(tope,actual)+'. Poné 0 si ninguno.\n'+
+      'Un pallet apilado no ocupa lugar propio en el camión: pasalo solo si de verdad entran uno encima del otro (altura y peso).', String(actual));
+    if(r===null) return false;
+     
+    if(!/^\d+$/.test(String(r).trim())){ alert('Poné un número entero: 0, 1, 2…'); return false; }
+    const n=parseInt(String(r).trim(), 10);
+    if(n>Math.max(tope,actual)){ alert('Como mucho podés apilar '+Math.max(tope,actual)+' pallet'+(Math.max(tope,actual)!==1?'s':'')+' de '+(p.cliente||'este cliente')+' en este camión.'); return false; }
+    if(n===actual) return false;
+    return guardarApilados(p, n);
+  }
   function reordenarViaje(vOri, vDest, lista){
     if(!vOri || !vDest || vOri===vDest || !Array.isArray(lista)) return false;
      
@@ -25894,7 +25964,7 @@ function buildFilterTable(cfg){
      
      
     const cap=capacidadDe(tr);
-    const total=hermanos.reduce((a,x)=>a+totCarga(x).pallets,0)+totCarga(p).pallets;
+    const total=posicionesCamion(hermanos.concat([p]));
     if(cap>0 && total<=cap){ alert('Entran todos en un solo camión ('+total+' de '+cap+' pallets): el Tablero los junta en el mismo viaje para aprovecharlo. Para que vayan en camiones distintos, movelo a OTRO DÍA o cambiale el transporte.'); return false; }
     p.numeroViaje = Math.max(p.numeroViaje||1, ...hermanos.map(x=>x.numeroViaje||1))+1;
     sellarYGuardar(p);
@@ -26082,6 +26152,9 @@ function buildFilterTable(cfg){
     const orden=ordenarRecorrido(v.peds||[]);
     let tot=0; (v.peds||[]).forEach(p=>{ tot+=totCarga(p).pallets; });
     let out='Hola '+nombreFletero(v.tr)+'! Te paso el recorrido del '+(v.dia||'día')+(v.nv>1?' (viaje '+v.nv+')':'')+': '+tot+' pallet'+(tot!==1?'s':'')+' en total.\n';
+     
+    const apil=tot-posicionesCamion(v.peds||[]);
+    if(apil>0) out+='🥞 '+apil+' pallet'+(apil!==1?'s van':' va')+' APILADO'+(apil!==1?'S':'')+' sobre '+(apil!==1?'otros':'otro')+': el camión ocupa '+(tot-apil)+' lugares.\n';
     out+='Salida desde la fábrica en Toledo. Va en orden, del más cercano a Toledo al más lejano:\n';
     orden.forEach((o,i)=>{ const p=o.p, pal=totCarga(p).pallets, dir=dirPed(p), fin=String(p.transporteFinal||'').trim();
       const tel=String(p.contactoEntrega||p.clienteTel||'').trim();
@@ -26230,16 +26303,18 @@ function buildFilterTable(cfg){
   
 
   function viajesParaPartir(pe){
-    const g={};
+    const g={}, pedsDe={};
     pedidos.forEach(p=>{
       if(!p || p.estado==='entregado' || p._uid===pe._uid) return;
       const f=fechaDeDia(p.diaEntrega); if(!f) return;
       const tr=String(p.transporte||'').trim()||'Sin asignar', nv=p.numeroViaje||1;
       const dia=fmtF(f), k=dia+'||'+tr+'||'+nv;
       g[k]=g[k]||{ dia, f, tr, nv, diaTxt:String(p.diaEntrega||'').trim(), pallets:0, clientes:[] };
-      g[k].pallets+=totCarga(p).pallets;
+      (pedsDe[k]=pedsDe[k]||[]).push(p);
       if(p.cliente && g[k].clientes.indexOf(p.cliente)<0) g[k].clientes.push(p.cliente);
     });
+     
+    Object.keys(g).forEach(k=>{ g[k].pallets=posicionesCamion(pedsDe[k]); });
     return Object.keys(g).map(k=>g[k]).sort((a,b)=> a.f-b.f || String(a.tr).localeCompare(String(b.tr)) || a.nv-b.nv);
   }
   

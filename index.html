@@ -23648,6 +23648,25 @@ function buildFilterTable(cfg){
     // no cambia: son las mismas unidades, mejor acomodadas.
     const mix=mixtosDe(pe, rows); mix.forEach(g=>{ pallets-=(g.length-1); });
     return { pallets, peso, mixtos:mix.length }; }
+  // ---------- Pallets APILADOS entre clientes de un mismo camión (15/12, pedido de Marcelo) ----------
+  // Caso real: el camión de Carranza llevaba 7 pallets contra una capacidad de 6, pero el pallet de 66
+  // Green Block de un cliente y el de 16 losetas lisas de otro se cargan UNO ENCIMA DEL OTRO: ocupan
+  // una sola posición. `pe.apilados` = cuántos pallets de ESE pedido viajan apilados sobre pallets de
+  // OTRO cliente del camión (no ocupan lugar propio). ⚠️ Es una cuenta de LUGAR EN EL CAMIÓN: el remito,
+  // el armado y el stock siguen hablando de pallets FÍSICOS (`totCarga` no cambia). Distinto de los 🧩
+  // mixtos, que mezclan modelos sobre un mismo pallet dentro de UN pedido.
+  function apiladosDe(pe, fis){
+    if(fis==null) fis=totCarga(pe).pallets;
+    return Math.max(0, Math.min(Math.round(num(pe&&pe.apilados)), fis));
+  }
+  // Posiciones que ocupan estos pedidos en el camión. Apilar es ENTRE clientes: con un solo pedido no
+  // descuenta nada, y una posición lleva a lo sumo 2 pallets (nunca se descuentan más de la mitad).
+  function posicionesCamion(peds){
+    peds=(peds||[]).filter(Boolean);
+    let fis=0, ap=0; peds.forEach(p=>{ const f=totCarga(p).pallets; fis+=f; ap+=apiladosDe(p,f); });
+    if(peds.length<2) return fis;
+    return fis-Math.min(ap, Math.floor(fis/2));
+  }
 
   // ---------- Render principal ----------
   function render(){
@@ -25248,10 +25267,12 @@ function buildFilterTable(cfg){
     v.peds.forEach(p=>{ const pal=totCarga(p).pallets; (pal>cap ? solos : entran).push({p, pal}); });
     entran.sort((a,b)=>b.pal-a.pal);                    // first-fit-decreasing: los grandes primero
     const bins=[];
+    // El lugar de cada camión sale de `posicionesCamion`: lo que ya se marcó como APILADO (15/12) no
+    // cuenta de más. Sin apilados es exactamente la suma de pallets de siempre.
     entran.forEach(({p,pal})=>{
-      let bin=bins.find(b=>b.pallets+pal<=cap);
+      let bin=bins.find(b=>posicionesCamion(b.peds.concat([p]))<=cap);
       if(!bin){ bin={peds:[], pallets:0}; bins.push(bin); }
-      bin.peds.push(p); bin.pallets+=pal;
+      bin.peds.push(p); bin.pallets=posicionesCamion(bin.peds);
     });
     return { bins, solos:solos.map(x=>x.p) };
   }
@@ -25377,16 +25398,20 @@ function buildFilterTable(cfg){
       const nv=p.numeroViaje||1;  // número de viaje: 1, 2, 3... dentro de cada día+transportista
       const k=dia+'||'+tr+'||'+nv; g[k]=g[k]||{dia, tr, nv, peds:[], pallets:0, peso:0};
       const t=totCarga(p); g[k].peds.push(p); g[k].pallets+=t.pallets; g[k].peso+=t.peso; });
+    // `pallets` del viaje = POSICIONES que ocupa en el camión (lo que se compara con la capacidad): los
+    // pallets marcados como apilados sobre otro cliente no cuentan de más (15/12).
+    Object.values(g).forEach(v=>{ v.pallets=posicionesCamion(v.peds); });
     // Consolidar/normalizar viajes: si caben en 1 solo camión, consolidar a viaje 1; si no, renumerar sin gaps
     const porDiaTransporte={};
     Object.values(g).forEach(v=>{ const k=v.dia+'||'+v.tr; if(!porDiaTransporte[k]) porDiaTransporte[k]=[]; porDiaTransporte[k].push(v); });
     const gNormalizado={};
     Object.entries(porDiaTransporte).forEach(([dtKey, grupo])=>{
-      const cap=capacidadDe(grupo[0].tr), totalPal=grupo.reduce((a,v)=>a+v.pallets,0);
+      const cap=capacidadDe(grupo[0].tr), totalPal=posicionesCamion(grupo.reduce((a,v)=>a.concat(v.peds),[]));
       if(cap>0 && totalPal<=cap) {
         // Caben todos en 1 viaje: consolidar en viaje 1
         const v1={dia:grupo[0].dia, tr:grupo[0].tr, nv:1, peds:[], pallets:0, peso:0};
-        grupo.forEach(v=>{ v1.peds.push(...v.peds); v1.pallets+=v.pallets; v1.peso+=v.peso; });
+        grupo.forEach(v=>{ v1.peds.push(...v.peds); v1.peso+=v.peso; });
+        v1.pallets=posicionesCamion(v1.peds);
         gNormalizado[dtKey+'||1']=v1;
       } else {
         // No caben: renumerar a 1, 2, 3... sin gaps
@@ -25463,6 +25488,11 @@ function buildFilterTable(cfg){
     cont.querySelectorAll('button[data-vmover]').forEach(btn=> btn.onclick=()=>{
       const p=pedidos.find(x=>x._uid===btn.dataset.vmover); if(p) abrirEditarViaje([p], p.transporte);
     });
+    // 🥞 Apilar (15/12): marca cuántos pallets de ese cliente van apilados sobre pallets de OTRO cliente.
+    cont.querySelectorAll('button[data-vapil]').forEach(btn=> btn.onclick=()=>{
+      const p=pedidos.find(x=>x._uid===btn.dataset.vapil), v=viajes[+btn.dataset.vapilv];
+      if(p && v && pedirApilados(p, v)) render();
+    });
     bindAccionesPedido(cont);   // los 🖨️ Remito de cada cliente del viaje
     // ---------- Arrastrar una entrega para reprogramarla (pedido de Marcelo, 09/09) ----------
     // Soltarla sobre OTRO viaje la mueve ahí (día + transportista + camión); soltarla en la zona
@@ -25507,6 +25537,7 @@ function buildFilterTable(cfg){
     function trjViaje(v,vi){
       const cap=capacidadDe(v.tr), libre=cap>0?(cap-v.pallets):0, pct=cap>0?Math.min(100, v.pallets/cap*100):0;
       const excede=cap>0&&v.pallets>cap;
+      const fis=v.peds.reduce((a,p)=>a+totCarga(p).pallets,0), apil=fis-v.pallets;   // pallets físicos y cuántos van apilados
       const col = excede?'var(--red)' : (cap>0&&libre<=0?'var(--green)' : (cap>0?'var(--amber)':'var(--muted)'));
       const estado = cap<=0 ? '<span style="color:var(--muted)">sin capacidad configurada (⚙️ Parámetros)</span>'
         : excede ? '<b style="color:var(--red)">⚠️ se pasa por '+(v.pallets-cap)+' pallet'+((v.pallets-cap)!==1?'s':'')+' — hay que dividir el viaje</b>'
@@ -25544,6 +25575,8 @@ function buildFilterTable(cfg){
         '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;font-size:12px;color:var(--muted)">'+estado+
           (v.peso>0?'<span>· '+(Math.round(v.peso/100)/10)+' t</span>':'')+
           '<span>· '+v.peds.length+' cliente'+(v.peds.length!==1?'s':'')+'</span>'+
+          // Lo apilado se ve a la vista: el número grande de arriba son LUGARES del camión, no pallets.
+          (apil>0?'<span style="color:var(--blue);font-weight:700" title="Estos pallets van uno encima de otro y comparten posición en el camión">· 🥞 '+apil+' apilado'+(apil!==1?'s':'')+' ('+fis+' pallets físicos)</span>':'')+
           /* ✓ Entregar el CAMIÓN COMPLETO (pedido de Marcelo, 06/10): Gustavo descarga el camión
              entero, no de a un cliente. Una sola confirmación con todo lo que se descuenta y después
              el mismo `entregarPedido` de siempre para cada uno. El botón por cliente sigue estando
@@ -25555,6 +25588,7 @@ function buildFilterTable(cfg){
         '<div style="margin-top:6px;font-size:12.5px">'+v.peds.map(p=>{ const t=totCarga(p), d=dirPed(p), seco=chequeoSeco(p, v.f);
           // La fila entera se puede ARRASTRAR a otro viaje (el ⠿ es la señal visual; el botón sigue siendo botón).
           return '<div draggable="true" data-arr="'+esc(p._uid)+'" title="Arrastrá para moverlo a otro viaje" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:3px 0;border-top:1px dashed var(--border);cursor:grab"><span style="color:var(--muted)">⠿</span><span style="flex:1;min-width:130px">'+(p.urgente?'<b style="color:var(--red)">🔥 URGENTE</b> ':'')+esc(p.cliente||'—')+(p.sinGrua?' <span class="pe-singrua">🚚 SIN GRÚA</span>':'')+(d?' <span style="color:var(--muted)">· '+esc(d)+'</span>':'')+'</span><span style="color:var(--muted);white-space:nowrap">'+(t.pallets?t.pallets+' pal':'—')+'</span>'+
+            (apiladosDe(p,t.pallets)>0?'<span style="color:var(--blue);font-size:11px;font-weight:700;white-space:nowrap" title="Viaja apilado sobre un pallet de otro cliente: no ocupa lugar propio">🥞 '+apiladosDe(p,t.pallets)+' apilado'+(apiladosDe(p,t.pallets)!==1?'s':'')+'</span>':'')+
             // 🖨️ Remito POR CLIENTE del viaje armado (pedido de Marcelo, 20/08): Gustavo imprime mirando
             // el viaje que va a cargar, no la tabla de abajo. Va con el MISMO data-pact que la tabla, así
             // que lo toma bindAccionesPedido y no hay una segunda copia de la lógica de impresión.
@@ -25563,6 +25597,7 @@ function buildFilterTable(cfg){
                lo toma `bindAccionesPedido` y termina en `marcarEntregado` (confirma y descuenta
                stock) — nunca un atajo que escriba el estado directo. El viaje solo lista pendientes,
                pero la guarda queda igual: entregar dos veces sería descontar stock dos veces. */
+            (p.estado!=='entregado' && v.peds.length>=2 && t.pallets>0?'<button class="cmp-rowbtn" data-vapil="'+esc(p._uid)+'" data-vapilv="'+vi+'" title="Marcar pallets de '+esc(p.cliente||'')+' que van APILADOS sobre pallets de otro cliente de este camión: no ocupan lugar propio" style="flex:0 0 auto">🥞 Apilar</button>':'')+
             (p.estado!=='entregado'?'<button class="cmp-rowbtn" data-vmover="'+esc(p._uid)+'" title="Cambiar el día y/o el transportista SOLO de '+esc(p.cliente||'')+' (sale de este camión)" style="flex:0 0 auto">🔀 Mover</button><button class="cmp-rowbtn" data-pact="edit" data-id="'+esc(p._uid)+'" title="Abrir el pedido completo para editarlo" style="flex:0 0 auto">✎ Editar</button>':'')+
             (p.estado!=='entregado'&&pedidosUnibles(p).length?'<button class="cmp-rowbtn" data-pact="unir" data-id="'+esc(p._uid)+'" title="Unirle el otro pedido de '+esc(p.cliente||'')+': un solo viaje y un solo remito" style="flex:0 0 auto">➕ Unir</button>':'')+
             (p.estado!=='entregado'?'<button class="cmp-rowbtn" data-pact="entregar" data-id="'+esc(p._uid)+'" title="Marcar entregado el pedido de '+esc(p.cliente||'')+' — descuenta stock" style="flex:0 0 auto">✓ Entregado</button>':'')+
@@ -25663,6 +25698,39 @@ function buildFilterTable(cfg){
     p.viajePrioridad=val;
     const c=fb(); if(c&&c.db) c.FS.setDoc(c.FS.doc(c.db,'vph_pedidos',p._uid), {viajePrioridad:val}, {merge:true}).catch(e=>alert('Error al guardar el orden: '+e.message));
   }
+  /* ---------- 🥞 PALLETS APILADOS en el camión (15/12, pedido de Marcelo) ----------
+     Caso real: Carranza (capacidad 6) con 7 pallets de tres clientes; el de 66 Green Block de uno y el
+     de 16 losetas lisas de otro van UNO ENCIMA DEL OTRO, o sea que entran en 6 posiciones. El Tablero
+     contaba cada pallet como una posición y marcaba "se pasa por 1 — hay que dividir el viaje".
+     Se marca en el cliente que va ARRIBA: cuántos de sus pallets van apilados sobre pallets de otro
+     cliente del mismo camión. Se guarda SOLO ese campo (setDoc merge): no puede pisar lo que otro esté
+     editando del pedido. Una posición lleva a lo sumo 2 pallets: entre todos los clientes del camión no
+     se pueden apilar más de la mitad de los pallets. ⚠️ No cambia el remito ni el stock (son pallets
+     físicos): solo el LUGAR que se cuenta contra la capacidad. */
+  function guardarApilados(p, n){
+    p.apilados=n;
+    const c=fb(); if(c&&c.db) c.FS.setDoc(c.FS.doc(c.db,'vph_pedidos',p._uid), {apilados:n}, {merge:true}).catch(e=>alert('Error al guardar los pallets apilados: '+e.message));
+    return true;
+  }
+  function pedirApilados(p, v){
+    if(!p || !v || !Array.isArray(v.peds)) return false;
+    const fisP=totCarga(p).pallets, fisV=v.peds.reduce((a,x)=>a+totCarga(x).pallets,0);
+    const actual=apiladosDe(p, fisP);
+    const deOtros=v.peds.reduce((a,x)=> a+(x._uid===p._uid ? 0 : apiladosDe(x)), 0);
+    const tope=Math.max(0, Math.min(fisP, Math.floor(fisV/2)-deOtros));
+    if(v.peds.length<2){ alert('Apilar es entre clientes distintos del mismo camión: acá hay uno solo.'); return false; }
+    if(tope<=0 && actual===0){ alert('No hay dónde apilar: en este camión ya está apilada la mitad de los pallets, que es el máximo (una posición lleva 2 como mucho).'); return false; }
+    const r=prompt('¿Cuántos pallets de '+(p.cliente||'este cliente')+' van APILADOS sobre pallets de otro cliente de este camión?\n\n'+
+      'Tiene '+fisP+' pallet'+(fisP!==1?'s':'')+' y podés apilar hasta '+Math.max(tope,actual)+'. Poné 0 si ninguno.\n'+
+      'Un pallet apilado no ocupa lugar propio en el camión: pasalo solo si de verdad entran uno encima del otro (altura y peso).', String(actual));
+    if(r===null) return false;
+    // Solo números enteros: un texto cualquiera NO puede leerse como 0 y borrar lo apilado sin querer.
+    if(!/^\d+$/.test(String(r).trim())){ alert('Poné un número entero: 0, 1, 2…'); return false; }
+    const n=parseInt(String(r).trim(), 10);
+    if(n>Math.max(tope,actual)){ alert('Como mucho podés apilar '+Math.max(tope,actual)+' pallet'+(Math.max(tope,actual)!==1?'s':'')+' de '+(p.cliente||'este cliente')+' en este camión.'); return false; }
+    if(n===actual) return false;
+    return guardarApilados(p, n);
+  }
   function reordenarViaje(vOri, vDest, lista){
     if(!vOri || !vDest || vOri===vDest || !Array.isArray(lista)) return false;
     // Entre fechas distintas manda el CALENDARIO (las bandas ATRASADO/HOY/MAÑANA son semánticas):
@@ -25694,7 +25762,7 @@ function buildFilterTable(cfg){
     // Si TODOS caben en un camión, el render los vuelve a juntar solo (así se aprovecha la
     // capacidad): separarlo no tendría efecto y parecería que el arrastre no anduvo. Se avisa.
     const cap=capacidadDe(tr);
-    const total=hermanos.reduce((a,x)=>a+totCarga(x).pallets,0)+totCarga(p).pallets;
+    const total=posicionesCamion(hermanos.concat([p]));
     if(cap>0 && total<=cap){ alert('Entran todos en un solo camión ('+total+' de '+cap+' pallets): el Tablero los junta en el mismo viaje para aprovecharlo. Para que vayan en camiones distintos, movelo a OTRO DÍA o cambiale el transporte.'); return false; }
     p.numeroViaje = Math.max(p.numeroViaje||1, ...hermanos.map(x=>x.numeroViaje||1))+1;
     sellarYGuardar(p);
@@ -25897,6 +25965,9 @@ function buildFilterTable(cfg){
     const orden=ordenarRecorrido(v.peds||[]);
     let tot=0; (v.peds||[]).forEach(p=>{ tot+=totCarga(p).pallets; });
     let out='Hola '+nombreFletero(v.tr)+'! Te paso el recorrido del '+(v.dia||'día')+(v.nv>1?' (viaje '+v.nv+')':'')+': '+tot+' pallet'+(tot!==1?'s':'')+' en total.\n';
+    // Si hay pallets apilados sobre otro cliente, el fletero tiene que saberlo: la cuenta de lugar no es la de pallets.
+    const apil=tot-posicionesCamion(v.peds||[]);
+    if(apil>0) out+='🥞 '+apil+' pallet'+(apil!==1?'s van':' va')+' APILADO'+(apil!==1?'S':'')+' sobre '+(apil!==1?'otros':'otro')+': el camión ocupa '+(tot-apil)+' lugares.\n';
     out+='Salida desde la fábrica en Toledo. Va en orden, del más cercano a Toledo al más lejano:\n';
     orden.forEach((o,i)=>{ const p=o.p, pal=totCarga(p).pallets, dir=dirPed(p), fin=String(p.transporteFinal||'').trim();
       const tel=String(p.contactoEntrega||p.clienteTel||'').trim();
@@ -26056,16 +26127,18 @@ function buildFilterTable(cfg){
      acordarse de qué día ni con quién salía. Mismo agrupado día + transportista + n° de viaje que
      usa 🚚 Viajes armados; no entra el camión de este mismo pedido. */
   function viajesParaPartir(pe){
-    const g={};
+    const g={}, pedsDe={};
     pedidos.forEach(p=>{
       if(!p || p.estado==='entregado' || p._uid===pe._uid) return;
       const f=fechaDeDia(p.diaEntrega); if(!f) return;
       const tr=String(p.transporte||'').trim()||'Sin asignar', nv=p.numeroViaje||1;
       const dia=fmtF(f), k=dia+'||'+tr+'||'+nv;
       g[k]=g[k]||{ dia, f, tr, nv, diaTxt:String(p.diaEntrega||'').trim(), pallets:0, clientes:[] };
-      g[k].pallets+=totCarga(p).pallets;
+      (pedsDe[k]=pedsDe[k]||[]).push(p);
       if(p.cliente && g[k].clientes.indexOf(p.cliente)<0) g[k].clientes.push(p.cliente);
     });
+    // Lugar que ocupa cada camión (con lo apilado ya descontado), igual que en 🚚 Viajes armados.
+    Object.keys(g).forEach(k=>{ g[k].pallets=posicionesCamion(pedsDe[k]); });
     return Object.keys(g).map(k=>g[k]).sort((a,b)=> a.f-b.f || String(a.tr).localeCompare(String(b.tr)) || a.nv-b.nv);
   }
   /* El pedido ORIGINAL pasa a ser el primer envío (conserva sus datos: despacho, nota, ventas) y se
