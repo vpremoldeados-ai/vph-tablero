@@ -14374,7 +14374,23 @@ function buildFilterTable(cfg){
     return best||{neto:0,iva:0,total:0}; }
   function calc(p){ if(p&&p.esComparativo===true) return calcComparativo(p); if(window.__ventaCalc){ const k=window.__ventaCalc(p); return {neto:k.neto,iva:k.iva,total:k.total}; }
     let neto=0,iva=0; const f=1-num(p.descGeneral)/100; (p.items||[]).forEach(it=>{ const b=num(it.cant)*num(it.precioUnit)*(1-num(it.descPct)/100); neto+=b; const al=(it.iva==='exento'||it.iva==='nogravado')?0:num(it.iva); iva+=b*al/100; }); neto*=f; iva*=f; return {neto:round2(neto),iva:round2(iva),total:round2(neto+iva)}; }
-  function venceISO(p){ const f=parseF(p.fecha); if(!f) return p.fecha; f.setDate(f.getDate()+ (num(p.validezDias)||15)); return f.getFullYear()+'-'+p2(f.getMonth()+1)+'-'+p2(f.getDate()); }
+   
+   
+   
+  const PROMO_LC60={codigo:'ULC60', desde:'2026-12-16', hasta:'2026-12-18', precio:6520};
+  function topePromo(p){
+    const f=String((p&&p.fecha)||'').slice(0,10);
+    if(f<PROMO_LC60.desde || f>PROMO_LC60.hasta) return '';
+    if(/mayorista/i.test(String(p.listaPrecios||'')+' '+String(p.categoria||''))) return '';
+    const g=1-num(p.descGeneral)/100;
+    const hay=(p.items||[]).some(it=>{
+      if(String((it&&it.codigo)||'').trim().toUpperCase()!==PROMO_LC60.codigo) return false;
+      const final=num(it.precioUnit)*(1-num(it.descPct)/100)*(1+num(it.iva)/100)*g;    
+      return final>0 && final<=PROMO_LC60.precio+1; });
+    return hay ? PROMO_LC60.hasta : '';
+  }
+  window.__topeValidezPromo = topePromo;
+  function venceISO(p){ const f=parseF(p.fecha); if(!f) return p.fecha; f.setDate(f.getDate()+ (num(p.validezDias)||15)); const v=f.getFullYear()+'-'+p2(f.getMonth()+1)+'-'+p2(f.getDate()); const t=topePromo(p); return (t && v>t) ? t : v; }
   function estadoEf(p){ const e=p.estado||'borrador'; if(e==='convertido'||e==='aceptado'||e==='rechazado') return e;
     if(p.reemplazadoPor) return 'reemplazado';     const vd=parseF(venceISO(p)); if(vd && vd<HOY) return 'vencido'; return e; }
    
@@ -14661,7 +14677,7 @@ function buildFilterTable(cfg){
       '<div class="cmp-form-grid">'+
         field('N° Presupuesto','','<input id="pf-num" value="'+esc(p.numero)+'"'+((!p._uid&&window.__usaNube)?' readonly title="Se asigna automáticamente al guardar">':'>')) +
         field('Fecha','','<input type="date" id="pf-fecha" value="'+p.fecha+'">') +
-        field('Validez (días)','','<input id="pf-val" value="'+esc(p.validezDias)+'">') +
+        field('Validez (días)','','<input id="pf-val" value="'+esc(p.validezDias)+'"><div id="pf-promo" style="font-size:10.5px;margin-top:3px;color:#c62828;font-weight:700"></div>') +
         field('Estado','','<select id="pf-estado">'+ESTADOS.map(e=>'<option value="'+e.k+'"'+(p.estado===e.k?' selected':'')+'>'+e.l+'</option>').join('')+'</select>') +
         field('Cliente','col2','<input id="pf-cli" list="pf-cli-list" value="'+esc(p.cliente)+'" placeholder="Nombre del cliente">'+datalistCli()) +
         field('CUIT / DNI','','<input id="pf-cuit" value="'+esc(p.cuit)+'" placeholder="00-00000000-0"><div id="pf-fiscal-sug" style="font-size:10.5px;margin-top:3px;min-height:13px"></div><div id="pf-padron" style="font-size:10.5px;margin-top:3px"></div>') +
@@ -14927,6 +14943,7 @@ function buildFilterTable(cfg){
       '<div class="cmp-tot-row"><span>Neto</span><b>'+money(kk.neto)+'</b></div>'+
       '<div class="cmp-tot-row"><span>IVA</span><b>'+money(kk.iva)+'</b></div>'+
       '<div class="cmp-tot-row big"><span>Total Presupuesto</span><span>'+money(kk.total)+'</span></div>';
+    { const av=$('pf-promo'); if(av){ const t=topePromo(editing); av.textContent = t ? '🔥 Promo LC60: vale hasta el '+fmtFecha(venceISO(editing)) : ''; } }
     drawEscalera(); drawDisponibilidad(); }
   function drawEscalera(){
     const box=$('pf-escalera'); if(!box) return;
@@ -27301,7 +27318,9 @@ function buildFilterTable(cfg){
   const waModal=o=>{ if(window.__wa) window.__wa.modal(o); else alert('Módulo de WhatsApp no disponible.\n\n'+(o.texto||'')); };
   const resumenItems=(items,dKey,cKey)=> (items||[]).filter(Boolean).filter(i=>i[dKey]).map(i=>(num(i[cKey])||'')+' '+i[dKey]).join(', ')||'productos';
   const calcV=v=> (v&&v.esComparativo===true&&v.totalRef!=null) ? {total:num(v.totalRef),saldo:num(v.totalRef),estado:'acobrar'} : (window.__ventaCalc? window.__ventaCalc(v) : {total:0,saldo:0,estado:'acobrar'});    
-  const venceDateP=p=>{ const a=String(p.fecha||hoyISO).slice(0,10).split('-').map(Number); const d=new Date(a[0],a[1]-1,a[2]); d.setDate(d.getDate()+(num(p.validezDias)||15)); return d; };
+  const venceDateP=p=>{ const a=String(p.fecha||hoyISO).slice(0,10).split('-').map(Number); const d=new Date(a[0],a[1]-1,a[2]); d.setDate(d.getDate()+(num(p.validezDias)||15));
+    const t=window.__topeValidezPromo?window.__topeValidezPromo(p):''; if(t){ const b=t.split('-').map(Number), tope=new Date(b[0],b[1]-1,b[2]); if(d>tope) return tope; }    
+    return d; };
   const venceP=p=>{ const d=venceDateP(p); return p2(d.getDate())+'/'+p2(d.getMonth()+1)+'/'+String(d.getFullYear()).slice(2); };
   const venceISOp=p=>{ const d=venceDateP(p); return d.getFullYear()+'-'+p2(d.getMonth()+1)+'-'+p2(d.getDate()); };
   const insBajo=x=> num(x.stockMinimo)>0 && num(x.stock)<num(x.stockMinimo);
