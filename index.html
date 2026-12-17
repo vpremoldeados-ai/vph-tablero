@@ -27679,6 +27679,7 @@ function buildFilterTable(cfg){
       .doc-sheet{ width:210mm; min-height:296mm; margin:0 auto; background:#fff; color:#111; box-sizing:border-box;
         padding:14mm 12mm; box-shadow:0 8px 40px rgba(0,0,0,.35); font:12px/1.35 Arial,Helvetica,sans-serif; }
       .doc-sheet *{ box-sizing:border-box; }
+      .doc-sheet + .doc-sheet{ margin-top:18px; }
       .doc-top{ text-align:right; font-size:17px; font-weight:800; letter-spacing:.5px; margin-bottom:10px; }
       .doc-top .lt{ display:inline-block; border:2px solid #111; padding:0 7px; margin-right:6px; }
       .doc-head{ display:flex; justify-content:space-between; gap:20px; border-bottom:2px solid #111; padding-bottom:10px; margin-bottom:10px; }
@@ -27722,6 +27723,7 @@ function buildFilterTable(cfg){
            14mm/12mm que se ven en pantalla. Se usa width:auto en vez de 210mm a propósito: fijar el
            ancho exacto puede desbordar por redondeo y hacer que salga una segunda hoja en blanco. */
         .doc-sheet{ width:auto; min-height:auto; box-shadow:none; margin:0; padding:14mm 12mm; }
+        .doc-sheet + .doc-sheet{ margin-top:0; break-before:page; page-break-before:always; }
         /* Presupuesto con el CA-30 (ficha + guia de cubos): al imprimir, con el relleno de 14 mm no entraba el pie y salia una 2da hoja
            casi vacia (05/11). Solo para esas hojas se achican el relleno de arriba/abajo y el aire del pie. */
         .doc-sheet:has(.ca30-ficha){ padding-top:8mm; padding-bottom:6mm; }
@@ -27783,6 +27785,15 @@ function buildFilterTable(cfg){
   }
   async function armarPdfHoja(sheet, nombre){
     await cargarLibsPdf();
+    // Un documento puede traer varias hojas (el remito: la 2ª son las etiquetas de pallet): van todas al mismo PDF.
+    const hojas=[sheet]; for(let n=sheet.nextElementSibling; n && n.classList.contains('doc-sheet'); n=n.nextElementSibling) hojas.push(n);
+    const pdf=new window.jspdf.jsPDF({unit:'mm', format:'a4', compress:true});
+    let primera=true;
+    for(const sh of hojas){ await agregarHojaPdf(pdf, sh, primera); primera=false; }
+    pdf.setProperties({title:nombre});
+    return new File([pdf.output('blob')], nombre+'.pdf', {type:'application/pdf'});
+  }
+  async function agregarHojaPdf(pdf, sheet, esPrimera){
     const W=sheet.offsetWidth, altoPag=W*297/210, mm=W/210, y0=sheet.getBoundingClientRect().top, finales=[], forzados=[];
     sheet.querySelectorAll('*').forEach(el=>{ const cs=getComputedStyle(el), r=el.getBoundingClientRect();
       if(el.parentElement===sheet || el.tagName==='TR') finales.push(r.bottom-y0);
@@ -27790,16 +27801,14 @@ function buildFilterTable(cfg){
       if(/page|always/.test(cs.breakAfter+' '+cs.pageBreakAfter)) forzados.push(r.bottom-y0); });
     // Se saltea el resto de la app al copiar la página: si no, html2canvas clona TODAS las tablas del Tablero.
     const cv=await window.html2canvas(sheet,{scale:2, backgroundColor:'#ffffff', logging:false, ignoreElements:n=>n.parentElement===document.body && n.id!=='doc-overlay'});
-    const k=cv.width/W, pdf=new window.jspdf.jsPDF({unit:'mm', format:'a4', compress:true});
+    const k=cv.width/W;
     cortesPaginaPdf(finales, forzados, altoPag, 14*mm, 12*mm).forEach((c,i)=>{
       const hoja=document.createElement('canvas'); hoja.width=cv.width; hoja.height=Math.round(altoPag*k);
       const g=hoja.getContext('2d'), alto=Math.round((c.hasta-c.desde)*k); g.fillStyle='#fff'; g.fillRect(0,0,hoja.width,hoja.height);
       g.drawImage(cv, 0,Math.round(c.desde*k),cv.width,alto, 0,Math.round(c.top*k),cv.width,alto);
-      if(i) pdf.addPage('a4');
+      if(i || !esPrimera) pdf.addPage('a4');
       pdf.addImage(hoja.toDataURL('image/jpeg',.92),'JPEG',0,0,210,297,undefined,'FAST');
     });
-    pdf.setProperties({title:nombre});
-    return new File([pdf.output('blob')], nombre+'.pdf', {type:'application/pdf'});
   }
   function btnCompartir(txt, ocupado){ const b=document.querySelector('#doc-bar .sh'); if(b){ b.textContent=txt; b.disabled=!!ocupado; } }
   async function compartirPdf(){
@@ -27825,7 +27834,7 @@ function buildFilterTable(cfg){
   function mostrar(sheetHtml, fileName){ ensureLayer(); const ov=document.getElementById('doc-overlay');
     docFileName = fileName||''; pdfDoc=null; pdfTurno++; btnCompartir(TXT_COMPARTIR);
     if(puedeCompartirPdf()) cargarLibsPdf().catch(()=>{});   // ya bajada, el primer toque llega a tiempo al cuadro
-    document.getElementById('doc-sheet-wrap').innerHTML='<div class="doc-sheet">'+sheetHtml+'</div>'; ov.classList.add('open'); ov.scrollTop=0; }
+    document.getElementById('doc-sheet-wrap').innerHTML=String(sheetHtml).split('<!--HOJA-->').map(h=>'<div class="doc-sheet">'+h+'</div>').join(''); ov.classList.add('open'); ov.scrollTop=0; }
   // Nombre de archivo sugerido: "DD-MM Tipo N° <número> <Cliente>" (pedido de Sofía, para poder
   // ordenar/buscar los PDF ya descargados sin abrirlos). Sin caracteres inválidos para Windows.
   const dm = s => { if(!s) return p2(HOY.getMonth()+1)+'-'+p2(HOY.getDate()); const m=String(s).slice(0,10);
@@ -28559,14 +28568,14 @@ function buildFilterTable(cfg){
     // 🏷️ Etiquetas de pallet para recortar y pegar (pedido de Marcelo, 17/12): solo en los envíos por un
     // transporte de CARGA cuyo destino no es Córdoba. Un renglón por PALLET FÍSICO (un mixto es una sola etiqueta).
     let etiquetas='';
-    if(leyendaEnvio(obj) && !/c[oó]rdoba/i.test(String(obj.domicilioEntrega||''))){
+    if(leyendaEnvio(obj)){
       const fis=[];
       grupos.forEach(g=> fis.push(g.map(y=>nf(y.u)+' '+(y.r.it.desc||y.r.it.codigo||'')).join(' + ')));
       its.forEach(r=>{ if(r.cajita) return; r.pallets.forEach((u,i)=>{ if(!esComp(r,i)) fis.push((r.it.desc||r.it.codigo||'')+' ('+nf(u)+' u.)'); }); });
       if(fis.length){
         const contacto=String(obj.contactoEntrega||'').trim()||[obj.clienteNombre,obj.clienteTel].filter(Boolean).join(' ');
         const L=(k,v)=>'<div><b>'+k+':</b> '+(v?esc(v):'.........................')+'</div>';
-        etiquetas='<div style="page-break-before:always;break-before:page;margin-top:40px;font-size:11px;color:#666;margin-bottom:8px">✂️ Etiquetas de pallet — recortar por la línea de puntos y pegar una en cada pallet ('+fis.length+')</div>'+
+        etiquetas='<!--HOJA--><div style="font-size:11px;color:#666;margin-bottom:8px">✂️ Etiquetas de pallet — recortar por la línea de puntos y pegar una en cada pallet ('+fis.length+')</div>'+
           '<div>'+
           fis.map((txt,i)=>'<div style="border:2px dashed #555;padding:8mm 9mm;margin-bottom:8mm;min-height:100mm;box-sizing:border-box;break-inside:avoid;page-break-inside:avoid;font-size:19px;line-height:1.55">'+
             '<div style="text-align:center;margin-bottom:6mm"><img src="Productos/logo.png" alt="" style="height:30mm" onerror="this.remove()"><div style="font-size:14px;color:#444">'+esc(EMPRESA.web)+'</div></div>'+
