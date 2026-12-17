@@ -28553,7 +28553,9 @@ function buildFilterTable(cfg){
       pallets='<div class="doc-obs"><b>Plan de carga:</b> '+esc(obj.palletResumen)+'</div>';
     }
     // 📝 Aclaración libre del remito (pedido de Marcelo, 17/12): ej. "Se envían 10 unidades de más SIN CARGO".
-    const aclaracion=String(obj.aclaracion||'').trim()?'<div style="margin:2px 0 10px;border:1.5px solid #111;border-radius:4px;padding:6px 10px;font-size:12px;font-weight:700;white-space:pre-line">'+esc(String(obj.aclaracion).trim())+'</div>':'';
+    const nExtra=Math.round(num(obj.unidadesExtra))||0;
+    const txtAcl=[ nExtra>0?('Se incluyen '+nf(nExtra)+' unidad'+(nExtra!==1?'es':'')+' extra sin cargo.'):'', String(obj.aclaracion||'').trim() ].filter(Boolean).join('\n');
+    const aclaracion=txtAcl?'<div style="margin:2px 0 10px;border:1.5px solid #111;border-radius:4px;padding:6px 10px;font-size:12px;font-weight:700;white-space:pre-line">'+esc(txtAcl)+'</div>':'';
     // 🏷️ Etiquetas de pallet para recortar y pegar (pedido de Marcelo, 17/12): solo en los envíos por un
     // transporte de CARGA cuyo destino no es Córdoba. Un renglón por PALLET FÍSICO (un mixto es una sola etiqueta).
     let etiquetas='';
@@ -28648,6 +28650,8 @@ function buildFilterTable(cfg){
           '</div></div>':'')+
         '<label style="'+lbl+'">Fecha de entrega</label><input id="rem-fecha" type="date" value="'+esc(obj.fecha||'')+'" style="'+inp+'">'+
         '<label style="'+lbl+'">Factura / venta asociada</label><select id="rem-venta" style="'+inp+'">'+opsVenta+'</select>'+
+        '<label style="'+lbl+'">🎁 Unidades extra SIN CARGO <span style="font-weight:400;color:#888">(solo la cantidad: el remito dice "Se incluyen N unidades extra sin cargo")</span></label>'+
+        '<input id="rem-extra" inputmode="numeric" value="'+esc(obj.unidadesExtra?String(Math.round(num(obj.unidadesExtra))):'')+'" placeholder="Vacío o 0 = no se imprime" style="'+inp+'">'+
         '<label style="'+lbl+'">📝 Aclaración en el remito <span style="font-weight:400;color:#888">(opcional; ej. "Se envían 10 unidades de más SIN CARGO")</span></label>'+
         '<input id="rem-aclar" value="'+esc(obj.aclaracion||'')+'" placeholder="Vacío = no se imprime nada" style="'+inp+'">'+
         '<label style="'+lbl+'">Dirección de entrega</label><input id="rem-dom" value="'+esc(obj.domicilioEntrega||'')+'" placeholder="Calle, número, localidad" style="'+inp+'">'+
@@ -28686,6 +28690,7 @@ function buildFilterTable(cfg){
         const campoValor=ov.querySelector('#rem-valor'); if(campoValor) obj.valorDeclarado=num(campoValor.value)||0;
         const campoCont=ov.querySelector('#rem-contacto'); if(campoCont) obj.contactoEntrega=campoCont.value.trim();
         const campoDt=ov.querySelector('#rem-dirtr'); if(campoDt) obj.direccionTransporte=campoDt.value.trim();
+        const campoEx=ov.querySelector('#rem-extra'); if(campoEx) obj.unidadesExtra=Math.max(0,Math.round(num(campoEx.value))||0);
         const campoAc=ov.querySelector('#rem-aclar'); if(campoAc) obj.aclaracion=campoAc.value.trim();
         const campoDni=ov.querySelector('#rem-dni'); if(campoDni) obj.dniEntrega=dniDigitos(campoDni.value); };
       ov.querySelectorAll('button[data-re]').forEach(b=> b.onclick=()=>{
@@ -29358,7 +29363,7 @@ function buildFilterTable(cfg){
       cliente:o.clienteNombre||'', clienteCuit:o.clienteCuit||'', clienteCondIva:o.clienteCondIva||'',
       clienteTel:o.clienteTel||'', domicilioEntrega:o.domicilioEntrega||'', transportista:o.transportista||'',
       ventaUid:o.ventaUid||'', comprobante:o.comprobanteAsoc||'', pedidoUid:o.pedidoUid||'', valorDeclarado:num(o.valorDeclarado)||0,
-      pagoEnvio:o.pagoEnvio==='destino'?'destino':'origen', contactoEntrega:String(o.contactoEntrega||'').trim(), direccionTransporte:String(o.direccionTransporte||'').trim(), aclaracion:String(o.aclaracion||'').trim(), dniEntrega:String(o.dniEntrega||'').replace(/\D/g,''),
+      pagoEnvio:o.pagoEnvio==='destino'?'destino':'origen', contactoEntrega:String(o.contactoEntrega||'').trim(), direccionTransporte:String(o.direccionTransporte||'').trim(), aclaracion:String(o.aclaracion||'').trim(), unidadesExtra:Math.max(0,Math.round(num(o.unidadesExtra))||0), dniEntrega:String(o.dniEntrega||'').replace(/\D/g,''),
       items:(o.items||[]).map(it=>({codigo:it.codigo||'', desc:it.desc||'', cant:num(it.cant), pallets:(it.pallets||null)})),
       // Pallets MIXTOS (09/12): sin guardarlos, el papel impreso salía bien pero la reimpresión perdía quién viaja con quién.
       mixtos:(Array.isArray(o.mixtos)?o.mixtos:[]).map(g=>({ m:((g&&g.m)||[]).map(y=>({codigo:String(y.codigo||''), desc:String(y.desc||''), j:Math.round(num(y.j))||0, i:Math.round(num(y.i))||0, u:Math.round(num(y.u))||0})) })),
@@ -29376,7 +29381,7 @@ function buildFilterTable(cfg){
     return { numero:r.numero||'', numeroInt:r.numeroInt, fecha:r.fecha||'', transportista:r.transportista||'',
       clienteNombre:r.cliente||'', clienteCuit:r.clienteCuit||'', clienteCondIva:r.clienteCondIva||'',
       clienteTel:r.clienteTel||'', domicilioEntrega:domicilioReimpresion(r), ventaUid:r.ventaUid||'', valorDeclarado:num(r.valorDeclarado)||0,
-      pagoEnvio:r.pagoEnvio==='destino'?'destino':'origen', contactoEntrega:String(r.contactoEntrega||'').trim(), direccionTransporte:String(r.direccionTransporte||'').trim(), aclaracion:String(r.aclaracion||'').trim(), dniEntrega:String(r.dniEntrega||'').replace(/\D/g,''),
+      pagoEnvio:r.pagoEnvio==='destino'?'destino':'origen', contactoEntrega:String(r.contactoEntrega||'').trim(), direccionTransporte:String(r.direccionTransporte||'').trim(), aclaracion:String(r.aclaracion||'').trim(), unidadesExtra:Math.max(0,Math.round(num(r.unidadesExtra))||0), dniEntrega:String(r.dniEntrega||'').replace(/\D/g,''),
       comprobanteAsoc:r.comprobante||'', pedidoUid:r.pedidoUid||'', items:(r.items||[]).slice(), mixtos:(Array.isArray(r.mixtos)?r.mixtos:[]).slice(), yaEmitido:true };
   };
 
@@ -29485,6 +29490,7 @@ function buildFilterTable(cfg){
         campo('Cliente','<input id="rmt-cli" value="'+esc(r.cliente||'')+'">','col2')+
         campo('Dirección de entrega','<input id="rmt-dom" value="'+esc(r.domicilioEntrega||'')+'" placeholder="Calle, número, localidad">','col2')+
         campo('Teléfono de contacto','<input id="rmt-tel" value="'+esc(r.clienteTel||'')+'">')+
+        campo('🎁 Unidades extra sin cargo (solo la cantidad)','<input id="rmt-extra" inputmode="numeric" value="'+esc(r.unidadesExtra?String(Math.round(numAR(r.unidadesExtra))):'')+'" placeholder="Vacío o 0 = no se imprime">')+
         campo('📝 Aclaración en el remito (ej. unidades de más sin cargo)','<input id="rmt-aclar" value="'+esc(r.aclaracion||'')+'" placeholder="Vacío = no se imprime nada">','col2')+
         // Solo se pide con un transporte de carga (Brío, una agencia): con Sánchez/Marcelo no hace
         // falta y no hay que ensuciar el papel con un dato que no le sirve a nadie.
@@ -29507,6 +29513,7 @@ function buildFilterTable(cfg){
     [['rmt-fecha','fecha'],['rmt-transp','transportista'],['rmt-cli','cliente'],['rmt-dom','domicilioEntrega'],['rmt-tel','clienteTel'],['rmt-aclar','aclaracion']].forEach(([id,key])=>{
       const el=$(id); if(el) el.addEventListener('input',()=>{ editando[key]=el.value; });
     });
+    { const ex=$('rmt-extra'); if(ex) ex.addEventListener('input',()=>{ editando.unidadesExtra=Math.max(0,Math.round(numAR(ex.value))||0); }); }
     { const ev=$('rmt-valor'); if(ev) ev.addEventListener('input',()=>{ editando.valorDeclarado=numAR(ev.value)||0; }); }
     { const ep=$('rmt-pago'); if(ep) ep.addEventListener('change',()=>{ editando.pagoEnvio=ep.value; }); }
     { const ec=$('rmt-contacto'); if(ec) ec.addEventListener('input',()=>{ editando.contactoEntrega=ec.value; }); }
