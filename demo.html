@@ -9041,6 +9041,7 @@ function buildFilterTable(cfg){
     let fViaje=''; if(pe && pe.diaEntrega){ const m=String(pe.diaEntrega).trim().match(/^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{2,4})$/); if(m){ let a=+m[3]; if(a<100)a+=2000; const d=new Date(a,+m[2]-1,+m[1]); if(d.getMonth()===+m[2]-1) fViaje=a+'-'+String(+m[2]).padStart(2,'0')+'-'+String(+m[1]).padStart(2,'0'); } }
      
     const tel = cli.telefono || (window.__telefonoLead?window.__telefonoLead(v.cliente):'') || '';
+    const fisL = (window.__fiscalDeCliente?window.__fiscalDeCliente(v.cliente):null) || {cuit:'',condIva:''};    
      
      
      
@@ -9055,7 +9056,7 @@ function buildFilterTable(cfg){
      
     const trFinal=pe?String(pe.transporteFinal||'').trim():'';
     return { numero:'', fecha:(pe&&pe.fechaEntregado)||fViaje||hoyISO, transportista:transportista||trFinal||(pe&&pe.transporte&&pe.transporte!=='Sin asignar'?pe.transporte:'')||'',
-      pagoEnvio:(pe&&pe.pagoEnvio==='destino')?'destino':'origen', contactoEntrega:pe?String(pe.contactoEntrega||'').trim():'', direccionTransporte:pe?String(pe.direccionTransporte||'').trim():'', dniEntrega:pe?String(pe.dniEntrega||'').replace(/\D/g,''):'', clienteNombre:v.cliente, clienteCuit:v.cuit||cli.cuit||'', clienteCondIva:v.condIva||cli.condIva||'', clienteTel:tel, domicilioEntrega:dom, items, valorDeclarado,
+      pagoEnvio:(pe&&pe.pagoEnvio==='destino')?'destino':'origen', contactoEntrega:pe?String(pe.contactoEntrega||'').trim():'', direccionTransporte:pe?(String(pe.direccionTransporte||'').trim()||(window.__depositoTransporte?window.__depositoTransporte(trFinal||transportista||''):'')):'', dniEntrega:pe?String(pe.dniEntrega||'').replace(/\D/g,''):'', clienteNombre:v.cliente, clienteCuit:cli.cuit||v.cuit||fisL.cuit||'', clienteCondIva:cli.condIva||v.condIva||fisL.condIva||'', clienteTel:tel, domicilioEntrega:dom, items, valorDeclarado,
       ventaUid:v._uid||'', comprobanteAsoc:ref+' · '+fmtFecha(v.fecha) };
   }
   function menuImprimir(v){
@@ -17958,6 +17959,17 @@ function buildFilterTable(cfg){
    
    
    
+  window.__fiscalDeCliente = function(nombre){
+    const norm=s=>String(s||'').trim().toUpperCase().normalize('NFD').replace(/[̀-ͯ]/g,'');
+    const n=norm(nombre); if(!n) return {cuit:'',condIva:''};
+    const cand=(DB.leads||[]).filter(x=>norm(x.cliente)===n && (String(x.cuit||'').trim()||String(x.condIva||'').trim()))
+      .sort((a,b)=>(String(b.cuit||'').trim()?1:0)-(String(a.cuit||'').trim()?1:0) || String(b.fecha||'').localeCompare(String(a.fecha||'')));
+    return cand.length?{cuit:String(cand[0].cuit||'').trim(),condIva:String(cand[0].condIva||'').trim()}:{cuit:'',condIva:''};
+  };
+
+   
+   
+   
   window.__catalogoVendible = ()=> catProd().map(p=>({codigo:String(p.codigo||''), nombre:String(p.nombre||'')}));
   window.__calcUnidadesM2 = (prodNombre, m2)=>{ const inf=m2PorUnidadInfo(prodNombre); return (inf.uxm2>0 && num(m2)>0) ? Math.ceil(num(m2)*inf.uxm2*(1+MERMA_RECORTES)) : 0; };
    
@@ -25472,12 +25484,20 @@ function buildFilterTable(cfg){
   }
    
    
+   
+   
+   
+  function depositoDe(nombre){
+    const DEP=[ ['BRIO','María Lastenia 250, Guiñazú, Córdoba'], ['BILETTA','Parque Industrial Polo 52, Manzana 1 Lote 2, Córdoba'] ];
+    const n=norm(nombre||''); if(!n) return ''; const d=DEP.find(x=>n.indexOf(x[0])>=0); return d?d[1]:'';
+  }
+  window.__depositoTransporte=depositoDe;
   function normalizarDespacho(pe){
     const fin=String(pe.transporteFinal||'').trim();
     if(!fin || norm(fin)===norm(pe.transporte)){ delete pe.transporteFinal; delete pe.pagoEnvio; delete pe.contactoEntrega; delete pe.direccionTransporte; delete pe.valorDeclarado; delete pe.despachoListo; return pe; }
     pe.despachoListo = pe.despachoListo!==false;
     pe.transporteFinal=fin; pe.pagoEnvio=pe.pagoEnvio==='destino'?'destino':'origen';
-    pe.contactoEntrega=String(pe.contactoEntrega||'').trim(); pe.direccionTransporte=String(pe.direccionTransporte||'').trim(); pe.valorDeclarado=Math.max(0,num(pe.valorDeclarado)||0);
+    pe.contactoEntrega=String(pe.contactoEntrega||'').trim(); pe.direccionTransporte=String(pe.direccionTransporte||'').trim()||depositoDe(fin); pe.valorDeclarado=Math.max(0,num(pe.valorDeclarado)||0);
     return pe;
   }
   function cargaDetalle(pe){
@@ -26234,6 +26254,7 @@ function buildFilterTable(cfg){
     const vVenta=(pe.ventaUid && typeof window!=='undefined' && window.__ventasTodas)?window.__ventasTodas().find(x=>x._uid===pe.ventaUid):null;
     const hermanos=(!String(pe.direccion||'').trim() && pe.ventaUid && typeof pedidos!=='undefined')?pedidos.filter(p=>p && p!==pe && p._uid!==pe._uid && p.ventaUid===pe.ventaUid):[];
     const dom=window.__mejorDireccion([pe].concat(hermanos), vVenta, cli);
+    const fisL=(typeof window!=='undefined'&&window.__fiscalDeCliente?window.__fiscalDeCliente(pe.cliente):null)||{cuit:'',condIva:''};    
     const rows=cargaRows(pe);
      
      
@@ -26262,11 +26283,11 @@ function buildFilterTable(cfg){
      
     const trFinal=String(pe.transporteFinal||'').trim();
     return { numero:'', fecha:fecha||pe.fechaEntregado||(fViaje?isoDeF(fViaje):'')||pe.fechaRequerida||hoyISO, transportista:trFinal||((pe.transporte&&pe.transporte!=='Sin asignar')?pe.transporte:''),
-      pagoEnvio:pe.pagoEnvio==='destino'?'destino':'origen', contactoEntrega:(String(pe.contactoEntrega||'').trim() || (trFinal ? contactoDefaultDe(pe) : '')), direccionTransporte:(trFinal?String(pe.direccionTransporte||'').trim():''),
+      pagoEnvio:pe.pagoEnvio==='destino'?'destino':'origen', contactoEntrega:(String(pe.contactoEntrega||'').trim() || (trFinal ? contactoDefaultDe(pe) : '')), direccionTransporte:(trFinal?(String(pe.direccionTransporte||'').trim()||depositoDe(trFinal)):''),
       dniEntrega:String(pe.dniEntrega||'').replace(/\D/g,''),
        
        
-      clienteNombre:pe.cliente, clienteCuit:cli.cuit||pe.clienteCuit||'', clienteCondIva:cli.condIva||pe.clienteCondIva||'', clienteTel:tel, domicilioEntrega:dom, items:items, mixtos:mixtos,
+      clienteNombre:pe.cliente, clienteCuit:cli.cuit||pe.clienteCuit||(vVenta&&vVenta.cuit)||fisL.cuit||'', clienteCondIva:cli.condIva||pe.clienteCondIva||(vVenta&&vVenta.condIva)||fisL.condIva||'', clienteTel:tel, domicilioEntrega:dom, items:items, mixtos:mixtos,
       valorDeclarado:valorMercaderiaDe(pe),
       pedidoUid:pe._uid||'', ventaUid:pe.ventaUid||'', ventaUids:(pe.ventaUids||[]).slice() };
   };
@@ -26598,8 +26619,10 @@ function buildFilterTable(cfg){
     const cs = window.__catalogoClientes ? window.__catalogoClientes() : [];
     if(!cs.length) return pe;                        
     const cli = cs.find(c=>norm(c.nombre)===norm(pe.cliente)) || {};
-    pe.clienteCuit    = cli.cuit     || pe.clienteCuit    || '';
-    pe.clienteCondIva = cli.condIva  || pe.clienteCondIva || '';
+    const vv = (pe.ventaUid && window.__ventasTodas) ? window.__ventasTodas().find(x=>x._uid===pe.ventaUid) : null;
+    const fl = window.__fiscalDeCliente ? window.__fiscalDeCliente(pe.cliente) : {};
+    pe.clienteCuit    = cli.cuit     || pe.clienteCuit    || (vv&&vv.cuit)    || fl.cuit    || '';
+    pe.clienteCondIva = cli.condIva  || pe.clienteCondIva || (vv&&vv.condIva) || fl.condIva || '';
     pe.clienteTel     = cli.telefono || pe.clienteTel     || (window.__telefonoLead ? window.__telefonoLead(pe.cliente) : '') || '';
     return pe;
   }
@@ -26826,6 +26849,7 @@ function buildFilterTable(cfg){
     [['pp-cli','cliente'],['pp-dia','diaEntrega'],['pp-freq','fechaRequerida'],['pp-transp','transporte'],['pp-ciudad','ciudad'],['pp-dir','direccion'],['pp-estado','estado'],['pp-nota','nota']].forEach(([id,key])=>{ const el=$(id); if(el) el.addEventListener('input',()=>{ editPed[key]=el.value; if(id==='pp-dia') drawDisponibilidadPed(); }); });
     { const ef=$('pd-final'); if(ef) ef.addEventListener('input',()=>{
         const antes=String(editPed.transporteFinal||'').trim(); editPed.transporteFinal=ef.value; const r=$('pd-resto'); if(r) r.hidden=!String(ef.value||'').trim();
+        { const dep=depositoDe(ef.value), edt0=$('pd-dirtr'); if(dep && edt0 && !String(edt0.value||'').trim()){ edt0.value=dep; editPed.direccionTransporte=dep; } }    
          
         if(!antes && String(ef.value||'').trim()){ editPed.despachoListo=false; const c=$('pd-listo'); if(c) c.checked=false; } }); }
     { const el=$('pd-listo'); if(el) el.addEventListener('change',()=>{ editPed.despachoListo=el.checked; }); }
@@ -27801,6 +27825,7 @@ function buildFilterTable(cfg){
       .doc-sheet{ width:210mm; min-height:296mm; margin:0 auto; background:#fff; color:#111; box-sizing:border-box;
         padding:14mm 12mm; box-shadow:0 8px 40px rgba(0,0,0,.35); font:12px/1.35 Arial,Helvetica,sans-serif; }
       .doc-sheet *{ box-sizing:border-box; }
+      .doc-sheet + .doc-sheet{ margin-top:18px; }
       .doc-top{ text-align:right; font-size:17px; font-weight:800; letter-spacing:.5px; margin-bottom:10px; }
       .doc-top .lt{ display:inline-block; border:2px solid #111; padding:0 7px; margin-right:6px; }
       .doc-head{ display:flex; justify-content:space-between; gap:20px; border-bottom:2px solid #111; padding-bottom:10px; margin-bottom:10px; }
@@ -27844,6 +27869,7 @@ function buildFilterTable(cfg){
            14mm/12mm que se ven en pantalla. Se usa width:auto en vez de 210mm a propósito: fijar el
            ancho exacto puede desbordar por redondeo y hacer que salga una segunda hoja en blanco. */
         .doc-sheet{ width:auto; min-height:auto; box-shadow:none; margin:0; padding:14mm 12mm; }
+        .doc-sheet + .doc-sheet{ margin-top:0; break-before:page; page-break-before:always; }
         /* Presupuesto con el CA-30 (ficha + guia de cubos): al imprimir, con el relleno de 14 mm no entraba el pie y salia una 2da hoja
            casi vacia (05/11). Solo para esas hojas se achican el relleno de arriba/abajo y el aire del pie. */
         .doc-sheet:has(.ca30-ficha){ padding-top:8mm; padding-bottom:6mm; }
@@ -27905,6 +27931,15 @@ function buildFilterTable(cfg){
   }
   async function armarPdfHoja(sheet, nombre){
     await cargarLibsPdf();
+     
+    const hojas=[sheet]; for(let n=sheet.nextElementSibling; n && n.classList.contains('doc-sheet'); n=n.nextElementSibling) hojas.push(n);
+    const pdf=new window.jspdf.jsPDF({unit:'mm', format:'a4', compress:true});
+    let primera=true;
+    for(const sh of hojas){ await agregarHojaPdf(pdf, sh, primera); primera=false; }
+    pdf.setProperties({title:nombre});
+    return new File([pdf.output('blob')], nombre+'.pdf', {type:'application/pdf'});
+  }
+  async function agregarHojaPdf(pdf, sheet, esPrimera){
     const W=sheet.offsetWidth, altoPag=W*297/210, mm=W/210, y0=sheet.getBoundingClientRect().top, finales=[], forzados=[];
     sheet.querySelectorAll('*').forEach(el=>{ const cs=getComputedStyle(el), r=el.getBoundingClientRect();
       if(el.parentElement===sheet || el.tagName==='TR') finales.push(r.bottom-y0);
@@ -27912,16 +27947,14 @@ function buildFilterTable(cfg){
       if(/page|always/.test(cs.breakAfter+' '+cs.pageBreakAfter)) forzados.push(r.bottom-y0); });
      
     const cv=await window.html2canvas(sheet,{scale:2, backgroundColor:'#ffffff', logging:false, ignoreElements:n=>n.parentElement===document.body && n.id!=='doc-overlay'});
-    const k=cv.width/W, pdf=new window.jspdf.jsPDF({unit:'mm', format:'a4', compress:true});
+    const k=cv.width/W;
     cortesPaginaPdf(finales, forzados, altoPag, 14*mm, 12*mm).forEach((c,i)=>{
       const hoja=document.createElement('canvas'); hoja.width=cv.width; hoja.height=Math.round(altoPag*k);
       const g=hoja.getContext('2d'), alto=Math.round((c.hasta-c.desde)*k); g.fillStyle='#fff'; g.fillRect(0,0,hoja.width,hoja.height);
       g.drawImage(cv, 0,Math.round(c.desde*k),cv.width,alto, 0,Math.round(c.top*k),cv.width,alto);
-      if(i) pdf.addPage('a4');
+      if(i || !esPrimera) pdf.addPage('a4');
       pdf.addImage(hoja.toDataURL('image/jpeg',.92),'JPEG',0,0,210,297,undefined,'FAST');
     });
-    pdf.setProperties({title:nombre});
-    return new File([pdf.output('blob')], nombre+'.pdf', {type:'application/pdf'});
   }
   function btnCompartir(txt, ocupado){ const b=document.querySelector('#doc-bar .sh'); if(b){ b.textContent=txt; b.disabled=!!ocupado; } }
   async function compartirPdf(){
@@ -27947,7 +27980,7 @@ function buildFilterTable(cfg){
   function mostrar(sheetHtml, fileName){ ensureLayer(); const ov=document.getElementById('doc-overlay');
     docFileName = fileName||''; pdfDoc=null; pdfTurno++; btnCompartir(TXT_COMPARTIR);
     if(puedeCompartirPdf()) cargarLibsPdf().catch(()=>{});    
-    document.getElementById('doc-sheet-wrap').innerHTML='<div class="doc-sheet">'+sheetHtml+'</div>'; ov.classList.add('open'); ov.scrollTop=0; }
+    document.getElementById('doc-sheet-wrap').innerHTML=String(sheetHtml).split('').map(h=>'<div class="doc-sheet">'+h+'</div>').join(''); ov.classList.add('open'); ov.scrollTop=0; }
    
    
   const dm = s => { if(!s) return p2(HOY.getMonth()+1)+'-'+p2(HOY.getDate()); const m=String(s).slice(0,10);
@@ -28579,7 +28612,9 @@ function buildFilterTable(cfg){
     const izq='<b>'+esc(obj.clienteNombre||'—')+'</b>'+
       '<br><b>Dirección de entrega:</b> '+(obj.domicilioEntrega?esc(obj.domicilioEntrega):aMano)+
       '<br><b>Teléfono de contacto:</b> '+(obj.clienteTel?esc(obj.clienteTel):aMano);
-    const der='CUIT: '+esc(obj.clienteCuit||'—')+'<br>Cond. IVA: '+esc(obj.clienteCondIva||'—');
+    const CIVA={A:'Responsable Inscripto',B:'Consumidor Final',C:'Monotributista',M:'Monotributista',X:'Sin factura'};
+    const civa=String(obj.clienteCondIva||'').trim();
+    const der='CUIT: '+esc(obj.clienteCuit||'—')+'<br>Cond. IVA: '+esc(civa?(CIVA[civa.toUpperCase()]||civa):'—');
     const prods=(window.__catalogoProductos?window.__catalogoProductos():[]);
     const prodDe=it=>{ const c=normc(it.codigo); return (c&&prods.find(p=>normc(p.codigo)===c)) || prods.find(p=>normc(p.nombre)===normc(it.desc)) || null; };
     const its=(obj.items||[]).filter(it=>it&&(it.desc||it.codigo)&&num(it.cant)>0)
@@ -28672,7 +28707,41 @@ function buildFilterTable(cfg){
     } else if(obj.palletResumen){
       pallets='<div class="doc-obs"><b>Plan de carga:</b> '+esc(obj.palletResumen)+'</div>';
     }
-    return encabezado('R','REMITO', esc(obj.numero||''), dmy(obj.fecha), '', 'Fecha de Entrega')+asoc+transp+bloqueCliente(izq,der)+tabla+pallets+leyendaEnvio(obj)+firma()+pie();
+     
+    const nExtra=Math.round(num(obj.unidadesExtra))||0;
+    const txtAcl=[ nExtra>0?('Se incluyen '+nf(nExtra)+' unidad'+(nExtra!==1?'es':'')+' extra sin cargo.'):'', String(obj.aclaracion||'').trim() ].filter(Boolean).join('\n');
+    const aclaracion=txtAcl?'<div style="margin:2px 0 10px;border:1.5px solid #111;border-radius:4px;padding:6px 10px;font-size:12px;font-weight:700;white-space:pre-line">'+esc(txtAcl)+'</div>':'';
+     
+     
+    let etiquetas='';
+    if(leyendaEnvio(obj)){
+      const fis=[];
+      grupos.forEach(g=> fis.push(g.map(y=>nf(y.u)+' '+(y.r.it.desc||y.r.it.codigo||'')).join(' + ')));
+      its.forEach(r=>{ if(r.cajita) return; r.pallets.forEach((u,i)=>{ if(!esComp(r,i)) fis.push((r.it.desc||r.it.codigo||'')+' ('+nf(u)+' u.)'); }); });
+      if(fis.length){
+        const contacto=String(obj.contactoEntrega||'').trim()||[obj.clienteNombre,obj.clienteTel].filter(Boolean).join(' ');
+        const L=(k,v)=>'<div><b>'+k+':</b> '+(v?esc(v):'.........................')+'</div>';
+        etiquetas='<div style="border:2px solid #111;border-radius:4px;padding:8px 12px;margin-bottom:8mm;font-size:15px;line-height:1.45;background:#fffbe6"><b>✂️ PARA LA FÁBRICA:</b> recortar cada etiqueta por la línea de puntos y pegarla en el pallet que corresponde, antes de despachar. Hay <b>'+fis.length+'</b> etiqueta'+(fis.length!==1?'s':'')+', una por pallet (la que dice "1 de '+fis.length+'" va en el primer pallet, y así hasta el último).</div>'+
+          '<div>'+
+          fis.map((txt,i)=>'<div style="border:2px dashed #555;padding:8mm 9mm;margin-bottom:8mm;min-height:100mm;box-sizing:border-box;break-inside:avoid;page-break-inside:avoid;font-size:19px;line-height:1.55">'+
+            '<div style="text-align:center;margin-bottom:6mm"><img src="Productos/logo.png" alt="" style="height:30mm" onerror="this.remove()"><div style="font-size:14px;color:#444">'+esc(EMPRESA.web)+'</div></div>'+
+            L('Destinatario',obj.clienteNombre)+L('Dirección de destino',obj.domicilioEntrega)+L('Contacto',contacto)+L('Producto',txt)+
+            '<div><b>Cantidad de bultos:</b> '+(i+1)+' de '+fis.length+'</div>'+
+            '<div><b>Remitente:</b> '+esc(EMPRESA.razon)+' '+esc(EMPRESA.tel)+'</div></div>').join('')+'</div>';
+      }
+    }
+    const cuerpo=copia=>'<div style="text-align:right;font-size:10px;font-weight:700;color:#555;letter-spacing:.5px">'+copia+'</div>'+
+      encabezado('R','REMITO', esc(obj.numero||''), dmy(obj.fecha), '', 'Fecha de Entrega')+asoc+transp+bloqueCliente(izq,der)+tabla+aclaracion+pallets+leyendaEnvio(obj)+firma()+pie();
+     
+     
+     
+     
+    const carga=!!leyendaEnvio(obj);
+     
+    const retira=/^RETIR/.test(normc(obj.transportista));
+    return cuerpo(carga?'COPIA PARA VPH — ENTREGAR AL TRANSPORTE para que la devuelva firmada, o que mande foto por WhatsApp al 351 687-8614':
+                  retira?'COPIA PARA VPH — firmada por quien retira (cliente o transporte contratado)':'COPIA PARA VPH — firmada por el cliente')+''+
+      cuerpo(carga?'COPIA PARA EL TRANSPORTE':retira?'COPIA PARA QUIEN RETIRA (cliente o transporte contratado)':'COPIA PARA EL CLIENTE')+etiquetas;
   }
 
    
@@ -28747,6 +28816,10 @@ function buildFilterTable(cfg){
           '</div></div>':'')+
         '<label style="'+lbl+'">Fecha de entrega</label><input id="rem-fecha" type="date" value="'+esc(obj.fecha||'')+'" style="'+inp+'">'+
         '<label style="'+lbl+'">Factura / venta asociada</label><select id="rem-venta" style="'+inp+'">'+opsVenta+'</select>'+
+        '<label style="'+lbl+'">🎁 Unidades extra SIN CARGO <span style="font-weight:400;color:#888">(solo la cantidad: el remito dice "Se incluyen N unidades extra sin cargo")</span></label>'+
+        '<input id="rem-extra" inputmode="numeric" value="'+esc(obj.unidadesExtra?String(Math.round(num(obj.unidadesExtra))):'')+'" placeholder="Vacío o 0 = no se imprime" style="'+inp+'">'+
+        '<label style="'+lbl+'">📝 Aclaración en el remito <span style="font-weight:400;color:#888">(opcional; ej. "Se envían 10 unidades de más SIN CARGO")</span></label>'+
+        '<input id="rem-aclar" value="'+esc(obj.aclaracion||'')+'" placeholder="Vacío = no se imprime nada" style="'+inp+'">'+
         '<label style="'+lbl+'">Dirección de entrega</label><input id="rem-dom" value="'+esc(obj.domicilioEntrega||'')+'" placeholder="Calle, número, localidad" style="'+inp+'">'+
         '<label style="'+lbl+'">Teléfono de contacto</label><input id="rem-tel" value="'+esc(obj.clienteTel||'')+'" placeholder="Con quién se coordina en destino" style="'+inp+'">'+
         '<label style="'+lbl+'">Transporte</label><div id="rem-transp" style="display:flex;flex-wrap:wrap;gap:6px">'+pintarTransp()+'</div>'+
@@ -28783,6 +28856,8 @@ function buildFilterTable(cfg){
         const campoValor=ov.querySelector('#rem-valor'); if(campoValor) obj.valorDeclarado=num(campoValor.value)||0;
         const campoCont=ov.querySelector('#rem-contacto'); if(campoCont) obj.contactoEntrega=campoCont.value.trim();
         const campoDt=ov.querySelector('#rem-dirtr'); if(campoDt) obj.direccionTransporte=campoDt.value.trim();
+        const campoEx=ov.querySelector('#rem-extra'); if(campoEx) obj.unidadesExtra=Math.max(0,Math.round(num(campoEx.value))||0);
+        const campoAc=ov.querySelector('#rem-aclar'); if(campoAc) obj.aclaracion=campoAc.value.trim();
         const campoDni=ov.querySelector('#rem-dni'); if(campoDni) obj.dniEntrega=dniDigitos(campoDni.value); };
       ov.querySelectorAll('button[data-re]').forEach(b=> b.onclick=()=>{
         const r=yaEmitidos[+b.dataset.re]; ov.remove();
@@ -29448,7 +29523,7 @@ function buildFilterTable(cfg){
       cliente:o.clienteNombre||'', clienteCuit:o.clienteCuit||'', clienteCondIva:o.clienteCondIva||'',
       clienteTel:o.clienteTel||'', domicilioEntrega:o.domicilioEntrega||'', transportista:o.transportista||'',
       ventaUid:o.ventaUid||'', comprobante:o.comprobanteAsoc||'', pedidoUid:o.pedidoUid||'', valorDeclarado:num(o.valorDeclarado)||0,
-      pagoEnvio:o.pagoEnvio==='destino'?'destino':'origen', contactoEntrega:String(o.contactoEntrega||'').trim(), direccionTransporte:String(o.direccionTransporte||'').trim(), dniEntrega:String(o.dniEntrega||'').replace(/\D/g,''),
+      pagoEnvio:o.pagoEnvio==='destino'?'destino':'origen', contactoEntrega:String(o.contactoEntrega||'').trim(), direccionTransporte:String(o.direccionTransporte||'').trim(), aclaracion:String(o.aclaracion||'').trim(), unidadesExtra:Math.max(0,Math.round(num(o.unidadesExtra))||0), dniEntrega:String(o.dniEntrega||'').replace(/\D/g,''),
       items:(o.items||[]).map(it=>({codigo:it.codigo||'', desc:it.desc||'', cant:num(it.cant), pallets:(it.pallets||null)})),
        
       mixtos:(Array.isArray(o.mixtos)?o.mixtos:[]).map(g=>({ m:((g&&g.m)||[]).map(y=>({codigo:String(y.codigo||''), desc:String(y.desc||''), j:Math.round(num(y.j))||0, i:Math.round(num(y.i))||0, u:Math.round(num(y.u))||0})) })),
@@ -29466,7 +29541,7 @@ function buildFilterTable(cfg){
     return { numero:r.numero||'', numeroInt:r.numeroInt, fecha:r.fecha||'', transportista:r.transportista||'',
       clienteNombre:r.cliente||'', clienteCuit:r.clienteCuit||'', clienteCondIva:r.clienteCondIva||'',
       clienteTel:r.clienteTel||'', domicilioEntrega:domicilioReimpresion(r), ventaUid:r.ventaUid||'', valorDeclarado:num(r.valorDeclarado)||0,
-      pagoEnvio:r.pagoEnvio==='destino'?'destino':'origen', contactoEntrega:String(r.contactoEntrega||'').trim(), direccionTransporte:String(r.direccionTransporte||'').trim(), dniEntrega:String(r.dniEntrega||'').replace(/\D/g,''),
+      pagoEnvio:r.pagoEnvio==='destino'?'destino':'origen', contactoEntrega:String(r.contactoEntrega||'').trim(), direccionTransporte:String(r.direccionTransporte||'').trim(), aclaracion:String(r.aclaracion||'').trim(), unidadesExtra:Math.max(0,Math.round(num(r.unidadesExtra))||0), dniEntrega:String(r.dniEntrega||'').replace(/\D/g,''),
       comprobanteAsoc:r.comprobante||'', pedidoUid:r.pedidoUid||'', items:(r.items||[]).slice(), mixtos:(Array.isArray(r.mixtos)?r.mixtos:[]).slice(), yaEmitido:true };
   };
 
@@ -29575,6 +29650,8 @@ function buildFilterTable(cfg){
         campo('Cliente','<input id="rmt-cli" value="'+esc(r.cliente||'')+'">','col2')+
         campo('Dirección de entrega','<input id="rmt-dom" value="'+esc(r.domicilioEntrega||'')+'" placeholder="Calle, número, localidad">','col2')+
         campo('Teléfono de contacto','<input id="rmt-tel" value="'+esc(r.clienteTel||'')+'">')+
+        campo('🎁 Unidades extra sin cargo (solo la cantidad)','<input id="rmt-extra" inputmode="numeric" value="'+esc(r.unidadesExtra?String(Math.round(numAR(r.unidadesExtra))):'')+'" placeholder="Vacío o 0 = no se imprime">')+
+        campo('📝 Aclaración en el remito (ej. unidades de más sin cargo)','<input id="rmt-aclar" value="'+esc(r.aclaracion||'')+'" placeholder="Vacío = no se imprime nada">','col2')+
          
          
         campo('Valor declarado (para el seguro del transporte)','<input id="rmt-valor" value="'+esc(r.valorDeclarado?numAR(r.valorDeclarado).toLocaleString('es-AR',{maximumFractionDigits:2}):'')+'" placeholder="Ej: 1.500.000">')+
@@ -29593,9 +29670,10 @@ function buildFilterTable(cfg){
       '<button class="cmp-rowbtn" id="rmt-additem" style="margin-top:6px">+ Agregar producto</button>'+
       '<div class="cmp-form-foot"><button class="cmp-btn" id="rmt-cancel">Cancelar</button><button class="cmp-btn cmp-btn-primary" id="rmt-save">Guardar cambios</button></div>';
     drawItems();
-    [['rmt-fecha','fecha'],['rmt-transp','transportista'],['rmt-cli','cliente'],['rmt-dom','domicilioEntrega'],['rmt-tel','clienteTel']].forEach(([id,key])=>{
+    [['rmt-fecha','fecha'],['rmt-transp','transportista'],['rmt-cli','cliente'],['rmt-dom','domicilioEntrega'],['rmt-tel','clienteTel'],['rmt-aclar','aclaracion']].forEach(([id,key])=>{
       const el=$(id); if(el) el.addEventListener('input',()=>{ editando[key]=el.value; });
     });
+    { const ex=$('rmt-extra'); if(ex) ex.addEventListener('input',()=>{ editando.unidadesExtra=Math.max(0,Math.round(numAR(ex.value))||0); }); }
     { const ev=$('rmt-valor'); if(ev) ev.addEventListener('input',()=>{ editando.valorDeclarado=numAR(ev.value)||0; }); }
     { const ep=$('rmt-pago'); if(ep) ep.addEventListener('change',()=>{ editando.pagoEnvio=ep.value; }); }
     { const ec=$('rmt-contacto'); if(ec) ec.addEventListener('input',()=>{ editando.contactoEntrega=ec.value; }); }
@@ -30009,6 +30087,11 @@ function buildFilterTable(cfg){
    
   function faltaDeEmp(s, emp, devengado){
     const c=compraDeEmp(s, emp._uid);
+     
+     
+     
+    const L=liqDe(s), fila=L&&L.filas&&L.filas[emp._uid];
+    if(c && L && L.estado!=='confirmada' && !(fila&&fila.compraUid)) return round2(num(devengado)-num(c.pagado));
     if(c) return round2(num(c.saldo));
     return round2(num(devengado)-adelantoDeEmp(s, emp._uid));
   }
