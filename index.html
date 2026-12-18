@@ -30469,11 +30469,15 @@ function buildFilterTable(cfg){
         ': su sueldo ya está cargado en Compras y quedó vinculado desde acá.';
     if(!confirm(msg+'\n\n¿Confirmás?')) return;
     let hechas=0; const saltadas=[];
-    if(crearCompra){
+    let actualizadas=0;
+    if(crearCompra || window.__upsertCompraSueldo){
       if(!window.__upsertCompraSueldo){ alert('El módulo Compras no está disponible.'); return; }
       liquidanEn(sel).forEach(e=>{
         const f=filaDe(L,e), k=liquidarFila(f, e, L.quincena);
         if(!(k.devengado>0)) return;
+        // Sin crear compras igual se ACTUALIZA la compra propia que ya exista (nació con un adelanto):
+        // son estos mismos sueldos, y si no queda con el total viejo (18/12: la falta de Demian).
+        if(!crearCompra){ if(f.compraUid || !(window.__compraSueldo && window.__compraSueldo(perDe(sel), sel.quincena, e._uid))) return; actualizadas++; }
         // 🔴 Si esta persona ya tiene su compra VINCULADA (una cargada a mano), crear además la del
         // Tablero contaría su sueldo DOS veces. La vinculada es la buena: el pago ya se registra ahí.
         if(f.compraUid){ saltadas.push(e.nombre||''); return; }
@@ -30484,7 +30488,7 @@ function buildFilterTable(cfg){
           cuil:e.cuil||'', monto:k.devengado, fecha:fechaCostoDe(L,e), vencimiento:fechaPagoDe(L,e),
           detalle: esMensual(e) ? ('Sueldo de '+MESES[mesLiquidado(sel).mes-1]+' '+mesLiquidado(sel).anio+' (mensual, a mes vencido)') : ('Sueldo '+etiquetaQ(sel)),
           nota:'Generado por el módulo Sueldos. Editalo desde ahí, no acá.' });
-        hechas++;
+        if(crearCompra) hechas++;
       });
     }
     L.estado='confirmada'; L.compraUid=''; L.sinCompra=!crearCompra && !hechas; L.comprasGeneradas=hechas;
