@@ -8174,7 +8174,7 @@ function buildFilterTable(cfg){
     if(window.__rol!=='admin') return;    
     if(unsub) unsub();
     unsub = FS.onSnapshot(FS.collection(fbDb,COL),
-      snap=>{ DB.compras = snap.docs.map(d=>({...d.data(), _uid:d.id})); render(); },
+      snap=>{ DB.compras = snap.docs.map(d=>({...d.data(), _uid:d.id})); window.__comprasCargadas=true; render(); if(window.__sueRender) window.__sueRender(); },
       err=>{ console.error(err); alert('Error de lectura en la nube: '+err.message+'\n(¿Publicaste las reglas de Firestore?)'); });
      
      
@@ -29764,6 +29764,10 @@ function buildFilterTable(cfg){
   let EMP=[], LIQ=[], unsubE=null, unsubL=null;
   let tab='liq', editando=null, adelEdit=null;
   let sel={ anio:HOY.getFullYear(), mes:HOY.getMonth()+1, quincena: HOY.getDate()<=15?1:2 };
+   
+   
+   
+  let selAuto=true;
   let filtroEmp={ q:'', bajas:false };
   let anioVac=HOY.getFullYear(), anioSac=HOY.getFullYear(), semSac=(HOY.getMonth()+1)<=6?1:2;
   let uidSeq=Date.now(); const newUid=()=>'emp'+(uidSeq++).toString(36);
@@ -30120,8 +30124,30 @@ function buildFilterTable(cfg){
   }
 
    
+   
+   
+   
+  function quincenaAdeudada(){
+    const hoyQ=HOY.getFullYear()*100+(HOY.getMonth()+1)+(HOY.getDate()<=15?0:0.5);
+    const cand=LIQ.filter(L=>L && !L._borrador && (num(L.quincena)===1||num(L.quincena)===2) && /^\d{4}-\d{2}$/.test(String(L.periodo||'')))
+      .map(L=>{ const [a,m]=String(L.periodo).split('-').map(Number); return { anio:a, mes:m, quincena:num(L.quincena), k:a*100+m+(num(L.quincena)===2?0.5:0) }; })
+      .filter(s=>s.k<=hoyQ).sort((x,y)=>x.k-y.k);
+    for(const s of cand){ const t=totalesDe(s); if(t.cant>0 && t.aPagar>0.5) return { anio:s.anio, mes:s.mes, quincena:s.quincena }; }
+    return null;
+  }
+  window.__sueQuincenaAdeudada=()=>quincenaAdeudada();
+  window.__sueRender=()=>{ if(selAuto) render(); };
+  function elegirSelAuto(){
+    if(!selAuto || !window.__comprasCargadas || !LIQ.length) return;
+    const q=quincenaAdeudada() || { anio:HOY.getFullYear(), mes:HOY.getMonth()+1, quincena: HOY.getDate()<=15?1:2 };
+    sel={ anio:q.anio, mes:q.mes, quincena:q.quincena };
+  }
+  document.addEventListener('click', e=>{
+    const b=e.target && e.target.closest && e.target.closest('#nav .nav-item[data-page="sueldos"]');
+    if(b){ selAuto=true; render(); } }, true);
   function render(){
     if(!$('sue-tabs')) return;
+    elegirSelAuto();
      
      
      
@@ -30172,7 +30198,7 @@ function buildFilterTable(cfg){
   }
   function wireBarraPeriodo(idPrefix){
     ['mes','anio','q'].forEach(k=>{ const el=$(idPrefix+'-'+k); if(!el) return;
-      el.onchange=()=>{ if(k==='mes') sel.mes=+el.value; else if(k==='anio') sel.anio=+el.value; else sel.quincena=+el.value; render(); }; });
+      el.onchange=()=>{ selAuto=false; if(k==='mes') sel.mes=+el.value; else if(k==='anio') sel.anio=+el.value; else sel.quincena=+el.value; render(); }; });
   }
 
    

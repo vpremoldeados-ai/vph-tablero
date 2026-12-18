@@ -7766,7 +7766,7 @@ function buildFilterTable(cfg){
     if(window.__rol!=='admin') return;   // solo admin sincroniza datos financieros/comerciales   // rol producción no ve compras
     if(unsub) unsub();
     unsub = FS.onSnapshot(FS.collection(fbDb,COL),
-      snap=>{ DB.compras = snap.docs.map(d=>({...d.data(), _uid:d.id})); render(); },
+      snap=>{ DB.compras = snap.docs.map(d=>({...d.data(), _uid:d.id})); window.__comprasCargadas=true; render(); if(window.__sueRender) window.__sueRender(); },
       err=>{ console.error(err); alert('Error de lectura en la nube: '+err.message+'\n(¿Publicaste las reglas de Firestore?)'); });
     // Categorías de compra (las administra el usuario). Si el documento no existe todavía, quedan las
     // de fábrica (CAT_DEFAULT) — no se escribe nada hasta que se toque algo en ⚙️ Categorías.
@@ -29642,6 +29642,10 @@ function buildFilterTable(cfg){
   let EMP=[], LIQ=[], unsubE=null, unsubL=null;
   let tab='liq', editando=null, adelEdit=null;
   let sel={ anio:HOY.getFullYear(), mes:HOY.getMonth()+1, quincena: HOY.getDate()<=15?1:2 };
+  // Al entrar a Sueldos se muestra la quincena ADEUDADA más vieja (pedido de Marcelo, 18/12): hasta
+  // que no esté pagada, es la que hay que ver, sea el día del mes que sea. Si alguien elige otro
+  // período a mano, se respeta hasta que vuelva a entrar a la página.
+  let selAuto=true;
   let filtroEmp={ q:'', bajas:false };
   let anioVac=HOY.getFullYear(), anioSac=HOY.getFullYear(), semSac=(HOY.getMonth()+1)<=6?1:2;
   let uidSeq=Date.now(); const newUid=()=>'emp'+(uidSeq++).toString(36);
@@ -30019,8 +30023,30 @@ function buildFilterTable(cfg){
   }
 
   // ==================== Render ====================
+  // La quincena (1ª o 2ª, no el período de los mensuales) más vieja que todavía tiene plata sin pagar.
+  // Solo quincenas ya cargadas y que ya empezaron. Necesita las compras cargadas: sin ellas, todo lo
+  // adelantado parecería impago.
+  function quincenaAdeudada(){
+    const hoyQ=HOY.getFullYear()*100+(HOY.getMonth()+1)+(HOY.getDate()<=15?0:0.5);
+    const cand=LIQ.filter(L=>L && !L._borrador && (num(L.quincena)===1||num(L.quincena)===2) && /^\d{4}-\d{2}$/.test(String(L.periodo||'')))
+      .map(L=>{ const [a,m]=String(L.periodo).split('-').map(Number); return { anio:a, mes:m, quincena:num(L.quincena), k:a*100+m+(num(L.quincena)===2?0.5:0) }; })
+      .filter(s=>s.k<=hoyQ).sort((x,y)=>x.k-y.k);
+    for(const s of cand){ const t=totalesDe(s); if(t.cant>0 && t.aPagar>0.5) return { anio:s.anio, mes:s.mes, quincena:s.quincena }; }
+    return null;
+  }
+  window.__sueQuincenaAdeudada=()=>quincenaAdeudada();
+  window.__sueRender=()=>{ if(selAuto) render(); };
+  function elegirSelAuto(){
+    if(!selAuto || !window.__comprasCargadas || !LIQ.length) return;
+    const q=quincenaAdeudada() || { anio:HOY.getFullYear(), mes:HOY.getMonth()+1, quincena: HOY.getDate()<=15?1:2 };
+    sel={ anio:q.anio, mes:q.mes, quincena:q.quincena };
+  }
+  document.addEventListener('click', e=>{
+    const b=e.target && e.target.closest && e.target.closest('#nav .nav-item[data-page="sueldos"]');
+    if(b){ selAuto=true; render(); } }, true);
   function render(){
     if(!$('sue-tabs')) return;
+    elegirSelAuto();
     // ⚠️ La quincena tiene que existir ANTES de pintar los KPI. Antes se armaba recién dentro de
     // renderLiq(), que corre después, así que el encabezado mostraba los números del render anterior
     // —o $0 en el primero— y no coincidía con el TOTAL de la tabla de abajo.
@@ -30071,7 +30097,7 @@ function buildFilterTable(cfg){
   }
   function wireBarraPeriodo(idPrefix){
     ['mes','anio','q'].forEach(k=>{ const el=$(idPrefix+'-'+k); if(!el) return;
-      el.onchange=()=>{ if(k==='mes') sel.mes=+el.value; else if(k==='anio') sel.anio=+el.value; else sel.quincena=+el.value; render(); }; });
+      el.onchange=()=>{ selAuto=false; if(k==='mes') sel.mes=+el.value; else if(k==='anio') sel.anio=+el.value; else sel.quincena=+el.value; render(); }; });
   }
 
   // ---------- Vista LIQUIDACIÓN ----------
